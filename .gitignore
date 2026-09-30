@@ -1,0 +1,17 @@
+node_modules/
+*.log
+
+# Données utilisateur et sorties (vidéos sources, GIF produits)
+jobs/
+sources/
+inbox.json
+
+# Binaires, runtimes IA, modèles et archives : trop lourds, reconstruits localement
+tools/
+models/
+backups/
+experiments/
+public/ai-comparison/
+
+# Chemins propres à cette machine (voir config.example.json)
+config.json

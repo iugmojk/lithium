@@ -1,0 +1,136 @@
+# Kraken GIF Optimizer
+
+Application locale Windows pour convertir une video MP4 courte en GIF optimise pour un ecran NZXT Kraken Elite 360 RGB.
+
+## Ce qu'il faut
+
+- Node.js 18 ou plus. Deja present sur cette machine.
+- FFmpeg et FFprobe dans le PATH Windows. Obligatoire pour convertir les videos.
+- gifski CLI est optionnel. L'application sait l'utiliser en mode Auto si un vrai binaire console est disponible.
+- yt-dlp est optionnel pour les MP4 locaux, mais necessaire pour coller un lien TikTok.
+
+## Profils rapides
+
+Les six boutons de profil donnent directement les modes de sortie courants :
+
+- `NZXT CAM 32`: cible 32 MiB, 50 FPS maximum, sans IA d'upscale ;
+- `NZXT CAM 60`: cible 60 MiB, 50 FPS maximum, sans IA d'upscale ;
+- `Luma 100`, `Luma 200`, `Luma 250` et `Luma 300`: cible correspondante,
+  60 FPS maximum, IA d'upscale Real-ESRGAN et priorité qualité.
+
+Les réglages précis sont regroupés dans `Paramètres avancés`. Ils peuvent
+modifier le profil choisi avant la conversion. La sortie finale est toujours
+au minimum en 640 x 640, même si une ancienne file ou une requête demande une
+résolution plus basse.
+
+## Options avancees
+
+- Source web: colle un lien TikTok et ajoute-le a la file. L'application prepare aussitot un MP4 local avec yt-dlp, puis tu peux le previsualiser, le couper et le cadrer avant de lancer la conversion.
+- Extrait: renseigne un debut et/ou une fin en secondes pour convertir seulement une partie de la video.
+- Timeline: deplace les poignees de debut/fin, navigue dans le MP4 et lis uniquement la selection en boucle avant la conversion. Le son est actif par defaut ; le bouton haut-parleur a cote de Lecture/Pause permet de le couper ou de le reactiver pour les apercus suivants dans la page. Le curseur Volume place sous les boutons regle le niveau de l'apercu : le volume et l'etat muet sont memorises dans le navigateur et repris tels quels au lancement suivant, meme apres un redemarrage. Si le navigateur bloque la lecture automatique avec son, clique sur Lecture. Les GIFs exportes restent sans son.
+- Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
+- Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
+- Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB).
+- 60 FPS experimental: le slider peut monter a 60 FPS. 50 FPS reste le choix stable pour le GIF, mais 60 FPS peut etre tente si tu veux coller au 60 Hz de l'ecran.
+
+## Lancer l'application
+
+Recherche `Kraken GIF Optimizer` dans le menu Demarrer et ouvre le raccourci. Le serveur se lance en arriere-plan et le navigateur s'ouvre automatiquement.
+
+Le fichier `start.bat` fait maintenant exactement la meme chose en un double-clic.
+
+```text
+http://localhost:4130
+```
+
+## Notes
+
+Le GIF est un format lourd. Pour tenir sous 32 MiB ou 60 MiB, l'application essaie plusieurs profils en gardant d'abord une sortie carree propre, puis en baissant progressivement le framerate et le nombre de couleurs. La resolution de rendu ne descend jamais sous 640 x 640.
+
+Quand un essai depasse la limite, l'application estime directement le FPS utile avec le ratio cible / taille obtenue, puis teste seulement quelques valeurs autour de cette estimation. Par exemple, si 30 FPS donne 60.65 MiB pour une cible 60 MiB, elle va tester autour de 29 FPS au lieu de descendre lentement.
+
+Apres le premier GIF valide, un budget de polissage separe reste disponible pour augmenter couleurs, qualite, resolution ou FPS. L'application vise la zone haute sous la limite tout en conservant le candidat juge le plus qualitatif.
+
+Plusieurs MP4 et liens TikTok peuvent etre ajoutes dans la meme file. Chaque
+entrée reçoit un numéro fixe (`#001`, `#002`, etc.) qui ne change pas quand tu
+réordonnes la file. Glisse une ligne pour la déplacer, ou utilise `✎` (ou un
+double-clic sur son nom) pour lui donner un nom personnalisé. Clique une ligne
+pour prévisualiser cette source et régler son extrait/cadrage ; le bouton `▶`
+convertit une seule entrée et `Convertir la file` traite les entrées en attente
+dans l'ordre. `Même mode pour tous` copie les réglages de l'entrée active sur
+toute la file. Une file en cours peut être mise en pause après l'élément
+actuel, puis reprise ; une erreur est relancée automatiquement jusqu'à trois
+tentatives au total.
+
+La file du navigateur est conservée localement (métadonnées dans le stockage
+local, fichiers MP4 dans IndexedDB) afin de retrouver les entrées après une
+réouverture de KGO. Les conversions créées côté serveur gardent en plus leur
+numéro, leur position et leur lot horodaté dans `jobs/<id>/job.json`.
+
+L'historique regroupe les conversions d'un même lancement sous une `File du
+date et heure précise`. Clique le groupe pour dérouler ses GIFs et retrouver
+chaque numéro. Le panneau d'aperçu reste collé à droite sur grand écran ; un
+aperçu historique affiche le GIF final et, quand la source originale existe,
+le bouton `Source` donne accès à la timeline et au volume. Le GIF lui-même
+reste muet, comme tout GIF exporté.
+
+Quand Luma est lance, le bouton `Ajouter a Luma` importe directement un GIF
+termine dans sa bibliotheque Medias. Le bouton attend la copie, la miniature et
+la preparation Kraken avant de confirmer l'ajout. L'echange reste strictement
+local entre KGO et `127.0.0.1:43129`.
+
+## Boite d'entree Kuro
+
+Depuis une fiche Kuro marquee `J'aime`, Yoru peut proposer des edits TikTok
+publics. Kuro peut aussi ajouter directement une video TikTok avec son bouton
+discret `+ KGO`. Le lien est garde dans la petite file locale de Kuro si KGO est
+ferme, puis transmis automatiquement a l'ouverture de l'interface. Quand KGO
+est deja lance, l'envoi arrive directement dans sa boite d'entree locale sur
+`127.0.0.1:4130`.
+
+Le lien reste persistant dans `inbox.json` cote KGO : il n'est retire qu'apres
+que KGO a reussi a telecharger et preparer la source dans sa file.
+
+Kuro et Yoru ne telechargent aucune video. KGO valide a nouveau le domaine
+TikTok, utilise son flux yt-dlp/Chrome isole existant et conserve les reglages
+de cadrage et de qualite sous le controle de l'utilisateur. L'etape
+`Ajouter a Luma` reste separee et n'applique aucun profil materiel.
+
+Contrat local :
+
+- `POST /api/search/tiktok` recoit une requete Yoru bornee et une limite de
+  1 a 8. KGO charge la recherche dans un profil Chrome headless temporaire,
+  extrait uniquement les URLs `/@createur/video/{id}`, supprime le profil et
+  garde le resultat en memoire 15 minutes. Cette etape ne telecharge rien ;
+- `POST /api/inbox/tiktok` recoit `url`, `contextTitle`, `candidateTitle` et
+  `candidateId`. Seuls les domaines TikTok HTTP(S) sont acceptes ;
+- `GET /api/inbox` retourne les liens en attente, bornes aux 100 derniers ;
+- `DELETE /api/inbox/{id}` acquitte un lien apres preparation reussie ;
+- un meme URL deja en attente est deduplique et retourne avec
+  `duplicate: true`.
+
+La boite d'entree est locale, sans authentification reseau, car le serveur
+ecoute exclusivement sur `127.0.0.1`. Elle ne doit pas etre exposee sur le LAN.
+
+Chaque conversion ecrit un petit `job.json` dans son dossier. L'historique peut donc retrouver les GIFs termines apres redemarrage. Le bouton `Nettoyer` supprime les conversions terminees et leurs fichiers locaux dans `jobs/`.
+
+Le paquet winget `ImageOptim.gifski` installe une application graphique sur cette machine. L'application ignore ce binaire pour eviter d'ouvrir une fenetre au lancement et n'active gifski que si un vrai binaire console est fourni.
+
+Pour utiliser un vrai gifski CLI, renseigne son chemin dans le panneau `Configuration moteur` de l'interface. Le CLI officiel peut recevoir un flux FFmpeg, donc l'application lui enverra des images preparees par FFmpeg au lieu de lui demander d'ouvrir directement le MP4.
+
+Pour utiliser les liens TikTok, renseigne aussi le chemin `yt-dlp.exe` dans le meme panneau si l'application ne le detecte pas automatiquement. Les liens sont acceptes uniquement depuis un domaine TikTok.
+# Moteur APISR et laboratoire IA (13 septembre 2026)
+
+Dans Paramètres avancés → Amélioration → IA Anime, le menu Moteur IA permet
+de choisir APISR ×2 ou Real-ESRGAN. Le choix est conservé par entrée de file.
+Les anciens réglages continuent d'utiliser Real-ESRGAN. Le runtime CUDA propre
+à KGO se trouve dans `tools/ai-runtime` ; voir `tools/apisr/README.md`.
+
+Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
+Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.
+SeedVR2 a été essayé mais reste hors du moteur de production.
+Les sources ne sont plus supprimées automatiquement après six heures.
+
+Pour isoler des tests, définir `KGO_DATA_DIR` vers un dossier dédié avant de
+lancer le serveur. Cette variable déplace jobs, sources et boîte Kuro, sans
+changer le répertoire du code ni les réglages outils.

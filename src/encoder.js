@@ -1,0 +1,1422 @@
+const { execFile, spawn } = require("child_process");
+const fs = require("fs/promises");
+const path = require("path");
+
+const aiWorker = require("./ai-worker");
+
+const ONE_MIB = 1024 * 1024;
+const DEFAULT_SIZE = 640;
+const CONFIG_PATH = path.resolve(__dirname, "..", "config.json");
+const FFMPEG_TOLERANT_ARGS = ["-max_error_rate", "1", "-err_detect", "ignore_err"];
+const executableCache = new Map();
+let toolConfigCache = null;
+
+function execFileText(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { windowsHide: true, ...options }, (error, stdout, stderr) => {
+      if (error) {
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+        return;
+      }
+      resolve(String(stdout || "").trim());
+    });
+  });
+}
+
+function runTool(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const { timeoutMs, onStdout, onStderr, ...spawnOptions } = options;
+    const child = spawn(command, args, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      ...spawnOptions
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timeout = null;
+
+    function finish(callback, value) {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      callback(value);
+    }
+
+    if (timeoutMs) {
+      timeout = setTimeout(() => {
+        child.kill();
+        finish(reject, new Error(`${path.basename(command)} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+      if (stdout.length > 20000) stdout = stdout.slice(-20000);
+      if (typeof onStdout === "function") onStdout(chunk.toString());
+    });
+
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+      if (stderr.length > 30000) stderr = stderr.slice(-30000);
+      if (typeof onStderr === "function") onStderr(chunk.toString());
+    });
+
+    child.on("error", (error) => finish(reject, error));
+    child.on("close", (code) => {
+      if (code === 0) {
+        finish(resolve, { stdout, stderr });
+        return;
+      }
+
+      const error = new Error(`${path.basename(command)} exited with code ${code}`);
+      error.stdout = stdout;
+      error.stderr = stderr;
+      finish(reject, error);
+    });
+  });
+}
+
+async function findExecutable(name) {
+  if (executableCache.has(name)) return executableCache.get(name);
+
+  const configured = await getConfiguredExecutable(name);
+  if (configured) {
+    const executable = await validateExecutable(name, configured);
+    if (executable) executableCache.set(name, executable);
+    return executable;
+  }
+
+  for (const envName of getToolEnvNames(name)) {
+    if (process.env[envName]) {
+      const executable = await validateExecutable(name, process.env[envName]);
+      if (executable) executableCache.set(name, executable);
+      return executable;
+    }
+  }
+
+  const bundled = getBundledExecutable(name);
+  if (bundled) {
+    const executable = await validateExecutable(name, bundled);
+    if (executable) {
+      executableCache.set(name, executable);
+      return executable;
+    }
+  }
+
+  let executable = null;
+  try {
+    const output = await execFileText("where.exe", [name]);
+    const candidates = output.split(/\r?\n/).filter(Boolean);
+    for (const candidate of candidates) {
+      if (isKnownGifskiGui(name, candidate)) continue;
+      const validCandidate = await validateExecutable(name, candidate);
+      if (validCandidate) {
+        executable = validCandidate;
+        break;
+      }
+    }
+  } catch {
+  }
+
+  // A failed lookup is not cached: a transient failure (e.g. a slow spawn
+  // under load hitting the validation timeout) would otherwise mark the tool
+  // "absent" for the rest of the server's lifetime.
+  if (executable) executableCache.set(name, executable);
+  return executable;
+}
+
+async function getToolConfig() {
+  if (toolConfigCache) return toolConfigCache;
+
+  try {
+    const raw = await fs.readFile(CONFIG_PATH, "utf8");
+    toolConfigCache = JSON.parse(raw);
+  } catch {
+    toolConfigCache = {};
+  }
+  return toolConfigCache;
+}
+
+function clearToolCache() {
+  toolConfigCache = null;
+  executableCache.clear();
+}
+
+function cleanExecutablePath(value) {
+  return String(value || "").trim().replace(/^["']|["']$/g, "");
+}
+
+function getToolConfigKey(name) {
+  if (name === "yt-dlp") return "ytdlpPath";
+  if (name === "realesrgan-ncnn-vulkan") return "realesrganPath";
+  return `${name}Path`;
+}
+
+function getToolEnvNames(name) {
+  if (name === "yt-dlp") return ["YTDLP_PATH", "YT_DLP_PATH"];
+  if (name === "realesrgan-ncnn-vulkan") return ["REALESRGAN_PATH", "REAL_ESRGAN_PATH"];
+  return [`${name.toUpperCase()}_PATH`];
+}
+
+function getBundledExecutable(name) {
+  if (["ffmpeg", "ffprobe"].includes(name)) return path.resolve(__dirname, "..", "tools", "ffmpeg", `${name}.exe`);
+  if (name !== "realesrgan-ncnn-vulkan") return null;
+  return path.resolve(__dirname, "..", "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe");
+}
+
+async function getConfiguredExecutable(name) {
+  const config = await getToolConfig();
+  const key = getToolConfigKey(name);
+  return typeof config[key] === "string" && config[key].trim() ? cleanExecutablePath(config[key]) : null;
+}
+
+function isKnownGifskiGui(name, executable) {
+  if (name !== "gifski" || !executable) return false;
+  const normalized = path.normalize(executable).toLowerCase();
+  return normalized.endsWith("\\program files\\gifski\\gifski.exe") ||
+    normalized.endsWith("\\program files (x86)\\gifski\\gifski.exe");
+}
+
+async function validateExecutable(name, executable) {
+  if (!executable) return null;
+
+  if (name === "gifski") {
+    if (isKnownGifskiGui(name, executable)) return null;
+
+    try {
+      const result = await runTool(executable, ["--version"], { timeoutMs: 1600 });
+      const versionText = `${result.stdout}\n${result.stderr}`;
+      return /gifski/i.test(versionText) ? executable : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (name === "yt-dlp") {
+    try {
+      const result = await runTool(executable, ["--version"], { timeoutMs: 6000 });
+      const versionText = `${result.stdout}\n${result.stderr}`;
+      return /\d{4}\.\d{2}\.\d{2}/.test(versionText) ? executable : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (name === "realesrgan-ncnn-vulkan") {
+    try {
+      await fs.access(executable);
+      await fs.access(path.join(path.dirname(executable), "models", "realesr-animevideov3-x2.param"));
+      return executable;
+    } catch {
+      return null;
+    }
+  }
+
+  try { await fs.access(executable); return executable; } catch { return null; }
+}
+
+async function validateToolPath(name, executable) {
+  const cleaned = cleanExecutablePath(executable);
+  if (!cleaned) return { ok: true, path: null };
+
+  if (isKnownGifskiGui(name, cleaned)) {
+    return {
+      ok: false,
+      path: cleaned,
+      error: "Cette version de gifski ouvre une fenetre. Il faut l'executable CLI."
+    };
+  }
+
+  const validPath = await validateExecutable(name, cleaned);
+  if (!validPath) {
+    return {
+      ok: false,
+      path: cleaned,
+      error: name === "yt-dlp"
+        ? "Executable yt-dlp non valide ou inaccessible."
+        : name === "realesrgan-ncnn-vulkan"
+          ? "Real-ESRGAN ou son modele AnimeVideo-v3 est inaccessible."
+          : "Executable gifski CLI non valide ou inaccessible."
+    };
+  }
+
+  return { ok: true, path: validPath };
+}
+
+async function getPublicConfig() {
+  const config = await getToolConfig();
+  return {
+    gifskiPath: typeof config.gifskiPath === "string" ? config.gifskiPath : "",
+    ytdlpPath: typeof config.ytdlpPath === "string" ? config.ytdlpPath : "",
+    realesrganPath: typeof config.realesrganPath === "string" ? config.realesrganPath : ""
+  };
+}
+
+async function applyToolPathConfig(next, nextConfig, name) {
+  const key = getToolConfigKey(name);
+  if (!Object.prototype.hasOwnProperty.call(nextConfig, key)) return;
+
+  const toolPath = cleanExecutablePath(nextConfig[key]);
+  if (toolPath) {
+    const validation = await validateToolPath(name, toolPath);
+    if (!validation.ok) {
+      const error = new Error(validation.error);
+      error.statusCode = 400;
+      throw error;
+    }
+    next[key] = validation.path;
+  } else {
+    delete next[key];
+  }
+}
+
+async function savePublicConfig(nextConfig) {
+  const current = await getToolConfig();
+  const next = { ...current };
+
+  await applyToolPathConfig(next, nextConfig, "gifski");
+  await applyToolPathConfig(next, nextConfig, "yt-dlp");
+  await applyToolPathConfig(next, nextConfig, "realesrgan-ncnn-vulkan");
+
+  await fs.writeFile(CONFIG_PATH, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  clearToolCache();
+  return getPublicConfig();
+}
+
+async function getToolStatus() {
+  const [ffmpeg, ffprobe, gifski, ytdlp, realesrgan, apisr] = await Promise.all([
+    findExecutable("ffmpeg"),
+    findExecutable("ffprobe"),
+    findExecutable("gifski"),
+    findExecutable("yt-dlp"),
+    findExecutable("realesrgan-ncnn-vulkan"),
+    aiWorker.getApisrStatus()
+  ]);
+
+  return {
+    ffmpeg: Boolean(ffmpeg),
+    ffmpegPath: ffmpeg,
+    ffprobe: Boolean(ffprobe),
+    ffprobePath: ffprobe,
+    gifski: Boolean(gifski),
+    gifskiPath: gifski,
+    ytdlp: Boolean(ytdlp),
+    ytdlpPath: ytdlp,
+    apisr: apisr.ready,
+    apisrError: apisr.error || null,
+    realesrgan: Boolean(realesrgan),
+    realesrganPath: realesrgan
+  };
+}
+
+async function getDurationSeconds(ffprobePath, inputPath) {
+  if (!ffprobePath) return null;
+
+  try {
+    const raw = await execFileText(ffprobePath, [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      inputPath
+    ]);
+    const duration = Number.parseFloat(raw);
+    return Number.isFinite(duration) ? duration : null;
+  } catch {
+    return null;
+  }
+}
+
+function uniqueNumbers(values) {
+  return [...new Set(values.filter((value) => Number.isFinite(value) && value > 0))];
+}
+
+function normalizeTargetMiB(value) {
+  const targetMiB = Number(value);
+  return [32, 60, 100, 200, 250, 300].includes(targetMiB) ? targetMiB : 60;
+}
+
+function normalizeEnhancement(value) {
+  return ["clean", "anime-ai"].includes(value) ? value : "off";
+}
+
+function normalizeOutputSize(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(DEFAULT_SIZE, Math.round(parsed)) : DEFAULT_SIZE;
+}
+
+function getBaseSettings(options) {
+  return {
+    maxFps: Math.max(8, Math.min(Number(options.maxFps || 60), 60)),
+    targetMiB: normalizeTargetMiB(options.targetMiB),
+    priority: options.priority || "quality",
+    allowScaleDown: false,
+    timing: options.timing || "locked"
+  };
+}
+
+async function getSourceFps(ffprobePath, inputPath) {
+  if (!ffprobePath) return null;
+
+  try {
+    const raw = await execFileText(ffprobePath, [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=avg_frame_rate",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      inputPath
+    ]);
+    const [numerator, denominator = "1"] = raw.split("/").map(Number);
+    const fps = denominator ? numerator / denominator : numerator;
+    return Number.isFinite(fps) && fps > 0 ? fps : null;
+  } catch {
+    return null;
+  }
+}
+
+function parsePositiveNumber(value, fallback = null) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getTimingOptions(options) {
+  const startTime = parsePositiveNumber(options.startTime, 0) || 0;
+  const endTime = parsePositiveNumber(options.endTime, null);
+  const duration = endTime !== null && endTime > startTime ? endTime - startTime : null;
+  return { startTime, endTime, duration };
+}
+
+function getFfmpegInputArgs(options) {
+  const timing = getTimingOptions(options);
+  const args = [];
+  if (timing.startTime > 0) args.push("-ss", String(timing.startTime));
+  if (timing.duration !== null) args.push("-t", String(timing.duration));
+  return args;
+}
+
+function getEffectiveDuration(durationSeconds, options) {
+  const timing = getTimingOptions(options);
+  if (timing.duration !== null) return timing.duration;
+  if (durationSeconds !== null && timing.startTime > 0) {
+    return Math.max(0, durationSeconds - timing.startTime);
+  }
+  return durationSeconds;
+}
+
+function getCropOptions(options) {
+  return {
+    zoom: clamp(parsePositiveNumber(options.cropZoom, 1) || 1, 1, 2),
+    x: clamp(Number(options.cropX || 0), -100, 100),
+    y: clamp(Number(options.cropY || 0), -100, 100)
+  };
+}
+
+function buildFpsList(maxFps, timing) {
+  if (timing === "flexible") {
+    const values = [];
+    for (let fps = Math.min(maxFps, 60); fps >= 10; fps -= 1) values.push(fps);
+    return uniqueNumbers(values).sort((a, b) => b - a);
+  }
+
+  const cappedMax = Math.min(maxFps, 60);
+  const values = [60, 55, 50, 45, 40, 35, 30, 25, 20, 16, 12, 10];
+  return uniqueNumbers(values.filter((fps) => fps <= cappedMax)).sort((a, b) => b - a);
+}
+
+function getColorSteps(targetMiB) {
+  return targetMiB <= 32
+    ? [256, 240, 224, 208, 192, 176, 160, 144, 128, 112, 96, 80, 64, 48]
+    : [256, 248, 240, 232, 224, 208, 192, 176, 160, 144, 128, 112, 96, 80, 64];
+}
+
+function getQualitySteps(targetMiB) {
+  return targetMiB <= 32
+    ? [98, 96, 94, 92, 90, 88, 86, 82, 78, 74, 70, 64, 56]
+    : [100, 99, 98, 96, 95, 94, 92, 90, 88, 86, 84, 80, 76, 72, 66];
+}
+
+function getSizeSteps() {
+  return [DEFAULT_SIZE];
+}
+
+function getFfmpegWeights(priority) {
+  return priority === "smooth"
+    ? { fps: 0.52, color: 0.24, size: 0.16, dither: 0.08 }
+    : priority === "strict"
+      ? { fps: 0.34, color: 0.28, size: 0.30, dither: 0.08 }
+      : { fps: 0.38, color: 0.34, size: 0.20, dither: 0.08 };
+}
+
+function getGifskiWeights(priority) {
+  return priority === "smooth"
+    ? { fps: 0.56, quality: 0.28, size: 0.16 }
+    : priority === "strict"
+      ? { fps: 0.34, quality: 0.28, size: 0.38 }
+      : { fps: 0.38, quality: 0.42, size: 0.20 };
+}
+
+function scoreFfmpegAttempt(attempt, settings) {
+  const fpsScore = attempt.fps / Math.max(settings.maxFps, 1);
+  const colorScore = attempt.colors / 256;
+  const sizeScore = attempt.size / DEFAULT_SIZE;
+  const ditherScore = attempt.dither === "sierra2_4a" ? 1 : attempt.dither?.startsWith("bayer") ? 0.88 : 0.74;
+  const weights = getFfmpegWeights(settings.priority);
+  return fpsScore * weights.fps +
+    colorScore * weights.color +
+    sizeScore * weights.size +
+    ditherScore * weights.dither;
+}
+
+function scoreGifskiAttempt(attempt, settings) {
+  const fpsScore = attempt.fps / Math.max(settings.maxFps, 1);
+  const qualityScore = attempt.quality / 100;
+  const sizeScore = attempt.size / DEFAULT_SIZE;
+  const weights = getGifskiWeights(settings.priority);
+  return fpsScore * weights.fps +
+    qualityScore * weights.quality +
+    sizeScore * weights.size;
+}
+
+function buildFfmpegAttemptPlan(options) {
+  const settings = getBaseSettings(options);
+  const { maxFps, targetMiB, allowScaleDown, timing } = settings;
+  const fpsBase = buildFpsList(maxFps, timing);
+  const colorBase = getColorSteps(targetMiB);
+  const sizes = getSizeSteps(allowScaleDown, "ffmpeg");
+
+  const ditherModes = ["sierra2_4a", "bayer:bayer_scale=4", "none"];
+  const candidates = [];
+
+  for (const size of sizes) {
+    for (const fps of fpsBase) {
+      for (const colors of colorBase) {
+        for (const dither of ditherModes) {
+          const candidate = {
+            engine: "ffmpeg",
+            fps,
+            colors,
+            size,
+            dither
+          };
+          candidate.score = scoreFfmpegAttempt(candidate, settings);
+          candidates.push(candidate);
+        }
+      }
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, allowScaleDown ? 84 : 48);
+}
+
+function buildGifskiAttemptPlan(options) {
+  const settings = getBaseSettings(options);
+  const { maxFps, targetMiB, allowScaleDown, timing } = settings;
+  const fpsBase = buildFpsList(maxFps, timing);
+  const qualityBase = getQualitySteps(targetMiB);
+  const sizes = getSizeSteps(allowScaleDown, "gifski");
+
+  const candidates = [];
+
+  for (const size of sizes) {
+    for (const fps of fpsBase) {
+      for (const quality of qualityBase) {
+        const candidate = {
+          engine: "gifski",
+          fps,
+          quality,
+          size
+        };
+        candidate.score = scoreGifskiAttempt(candidate, settings);
+        candidates.push(candidate);
+      }
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, allowScaleDown ? 64 : 36);
+}
+
+function buildAttemptPlan(options, tools) {
+  const engine = options.engine || "auto";
+
+  if (engine === "gifski" && !tools.gifski) {
+    throw new Error("gifski est introuvable. Passe en mode Auto/FFmpeg ou installe gifski.");
+  }
+
+  if (engine === "ffmpeg") {
+    return buildFfmpegAttemptPlan(options);
+  }
+
+  if (engine === "gifski") {
+    return buildGifskiAttemptPlan(options);
+  }
+
+  if (tools.gifski) {
+    return [
+      ...buildGifskiAttemptPlan(options),
+      ...buildFfmpegAttemptPlan(options).slice(0, 24)
+    ];
+  }
+
+  return buildFfmpegAttemptPlan(options);
+}
+
+function getEnhancementFilters(mode) {
+  if (mode === "clean") {
+    return ["hqdn3d=1.0:0.8:3.0:2.0", "unsharp=5:5:0.38:3:3:0.08"];
+  }
+  return [];
+}
+
+function buildVideoFilter({ fps, size, fitMode, crop, enhancement = "off" }) {
+  const safeSize = normalizeOutputSize(size);
+  const fpsFilter = `fps=${fps}`;
+  const enhancementFilters = getEnhancementFilters(enhancement);
+  if (fitMode === "contain") {
+    return [
+      fpsFilter,
+      ...enhancementFilters,
+      `scale=${safeSize}:${safeSize}:force_original_aspect_ratio=decrease:flags=lanczos`,
+      `pad=${safeSize}:${safeSize}:(ow-iw)/2:(oh-ih)/2:black`
+    ].join(",");
+  }
+
+  const safeCrop = crop || { zoom: 1, x: 0, y: 0 };
+  const xFactor = ((safeCrop.x + 100) / 200).toFixed(4);
+  const yFactor = ((safeCrop.y + 100) / 200).toFixed(4);
+  const filters = [
+    fpsFilter,
+    ...enhancementFilters,
+    `scale=${safeSize}:${safeSize}:force_original_aspect_ratio=increase:flags=lanczos`
+  ];
+
+  if (safeCrop.zoom > 1) {
+    filters.push(`scale=iw*${safeCrop.zoom.toFixed(3)}:ih*${safeCrop.zoom.toFixed(3)}:flags=lanczos`);
+  }
+
+  filters.push(`crop=${safeSize}:${safeSize}:(iw-${safeSize})*${xFactor}:(ih-${safeSize})*${yFactor}`);
+  return filters.join(",");
+}
+
+async function fileSizeBytes(filePath) {
+  const stat = await fs.stat(filePath);
+  return stat.size;
+}
+
+async function hasUsableFile(filePath, minBytes = 1024) {
+  try {
+    const stat = await fs.stat(filePath);
+    return stat.isFile() && stat.size >= minBytes;
+  } catch {
+    return false;
+  }
+}
+
+async function runToolAllowingOutput(command, args, outputPath, options = {}) {
+  try {
+    return await runTool(command, args, options);
+  } catch (error) {
+    if (outputPath && await hasUsableFile(outputPath)) {
+      return {
+        stdout: error.stdout || "",
+        stderr: error.stderr || error.message || "",
+        recovered: true
+      };
+    }
+    throw error;
+  }
+}
+
+async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath, attempt, options) {
+  const videoFilter = buildVideoFilter({
+    fps: attempt.fps,
+    size: attempt.size,
+    fitMode: options.fitMode,
+    crop: getCropOptions(options),
+    enhancement: normalizeEnhancement(options.enhancement)
+  });
+  const inputArgs = getFfmpegInputArgs(options);
+
+  await runToolAllowingOutput(ffmpegPath, [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    "-y",
+    ...inputArgs,
+    ...FFMPEG_TOLERANT_ARGS,
+    "-i",
+    inputPath,
+    "-filter_complex",
+    `[0:v]${videoFilter},split[p0][p1];[p0]palettegen=max_colors=${attempt.colors}:reserve_transparent=0:stats_mode=diff[pal];[p1][pal]paletteuse=dither=${attempt.dither}:diff_mode=rectangle`,
+    "-loop",
+    "0",
+    attemptPath
+  ], attemptPath);
+}
+
+function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs) {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(tools.ffmpegPath, ffmpegArgs, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    const gifski = spawn(tools.gifskiPath, gifskiArgs, {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+
+    let stderr = "";
+
+    function collect(chunk) {
+      stderr += chunk.toString();
+      if (stderr.length > 30000) stderr = stderr.slice(-30000);
+    }
+
+    ffmpeg.stderr.on("data", collect);
+    gifski.stderr.on("data", collect);
+    gifski.stdout.on("data", () => {});
+
+    ffmpeg.stdout.pipe(gifski.stdin);
+
+    ffmpeg.on("error", reject);
+    gifski.on("error", reject);
+
+    let ffmpegCode = null;
+    let gifskiCode = null;
+
+    function maybeDone() {
+      if (ffmpegCode === null || gifskiCode === null) return;
+      if (ffmpegCode === 0 && gifskiCode === 0) {
+        resolve({ stderr });
+        return;
+      }
+      const error = new Error(`Pipeline ffmpeg -> gifski failed`);
+      error.stderr = stderr;
+      reject(error);
+    }
+
+    ffmpeg.on("close", (code) => {
+      ffmpegCode = code;
+      maybeDone();
+    });
+    gifski.on("close", (code) => {
+      gifskiCode = code;
+      maybeDone();
+    });
+  });
+}
+
+async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath, attempt, options) {
+  const outputSize = normalizeOutputSize(attempt.size);
+  const videoFilter = buildVideoFilter({
+    fps: attempt.fps,
+    size: outputSize,
+    fitMode: options.fitMode,
+    crop: getCropOptions(options),
+    enhancement: normalizeEnhancement(options.enhancement)
+  });
+  const inputArgs = getFfmpegInputArgs(options);
+
+  const ffmpegArgs = [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    "-y",
+    ...inputArgs,
+    ...FFMPEG_TOLERANT_ARGS,
+    "-i",
+    inputPath,
+    "-vf",
+    videoFilter,
+    "-an",
+    "-pix_fmt",
+    "yuv420p",
+    "-f",
+    "yuv4mpegpipe",
+    "-"
+  ];
+
+  const gifskiArgs = [
+    "--fps",
+    String(attempt.fps),
+    "--quality",
+    String(attempt.quality),
+    "--width",
+    String(outputSize),
+    "--height",
+    String(outputSize),
+    "--output",
+    attemptPath,
+    "-"
+  ];
+
+  try {
+    await runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs);
+  } catch (error) {
+    if (await hasUsableFile(attemptPath)) return;
+    throw error;
+  }
+}
+
+async function probeVideo(ffprobePath, inputPath) {
+  const data = JSON.parse(await execFileText(ffprobePath, ["-v", "error", "-show_streams", "-show_format", "-of", "json", inputPath], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 }));
+  const video = data.streams?.find(stream => stream.codec_type === "video");
+  if (!video || !video.width || !video.height) throw new Error("Aucune piste video exploitable.");
+  return { width: video.width, height: video.height, codec: video.codec_name,
+    duration: Number(data.format?.duration || video.duration) || null,
+    frameRate: video.avg_frame_rate, hasAudio: data.streams.some(stream => stream.codec_type === "audio") };
+}
+
+function buildNativeAnimeFilter(options, fps) {
+  // Restore native pixels: never shrink to the screen size before inference.
+  const filters = [`fps=${fps}`, "scale=round(iw*sar):ih", "setsar=1", "format=rgb24"];
+  if (options.fitMode !== "contain") {
+    const crop = getCropOptions(options);
+    const side = `floor(min(iw\\,ih)/${crop.zoom.toFixed(3)})`;
+    filters.push(`crop=${side}:${side}:(iw-ow)*${((crop.x + 100) / 200).toFixed(4)}:(ih-oh)*${((crop.y + 100) / 200).toFixed(4)}:exact=1`);
+  }
+  return filters.join(",");
+}
+
+async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress) {
+  const aiModel = aiWorker.normalizeAiModel(options.aiModel);
+  if (aiModel === "apisr" && !tools.apisr) throw new Error("APISR CUDA est indisponible. Verifie tools/ai-runtime.");
+  if (aiModel === "realesrgan" && (!tools.realesrgan || !tools.realesrganPath)) {
+    throw new Error("Real-ESRGAN est requis pour le mode IA Anime.");
+  }
+
+  const workDir = path.join(jobDir, "enhancement");
+  const inputFramesDir = path.join(workDir, "input");
+  const outputFramesDir = path.join(workDir, "output");
+  const enhancedPath = path.join(workDir, "anime-enhanced.mkv");
+  await fs.rm(workDir, { recursive: true, force: true });
+  await fs.mkdir(inputFramesDir, { recursive: true });
+  await fs.mkdir(outputFramesDir, { recursive: true });
+
+  const sourceFps = await getSourceFps(tools.ffprobePath, inputPath);
+  const maxFps = Math.max(10, Math.min(Number(options.maxFps || 50), 60));
+  const processingFps = Math.max(10, Math.min(maxFps, sourceFps || maxFps));
+  const roundedFps = Number(processingFps.toFixed(3));
+  const framePattern = path.join(inputFramesDir, "frame-%08d.png");
+  const enhancedPattern = path.join(outputFramesDir, "frame-%08d.png");
+  const extractionFilter = buildNativeAnimeFilter(options, roundedFps);
+
+  try {
+    onProgress({
+      stage: "enhance",
+      progress: 4,
+      message: `Preparation des images pour l'IA Anime a ${roundedFps} FPS`
+    });
+
+    await runTool(tools.ffmpegPath, [
+      "-hide_banner",
+      "-loglevel",
+      "warning",
+      "-y",
+      ...getFfmpegInputArgs(options),
+      ...FFMPEG_TOLERANT_ARGS,
+      "-i",
+      inputPath,
+      "-vf",
+      extractionFilter,
+      framePattern
+    ]);
+
+    const inputFrames = (await fs.readdir(inputFramesDir)).filter((name) => name.endsWith(".png"));
+    if (!inputFrames.length) throw new Error("Aucune image n'a pu etre extraite pour l'IA.");
+
+    onProgress({
+      stage: "enhance",
+      progress: 5,
+      message: `IA Anime: reconstruction de ${inputFrames.length} images`
+    });
+
+    if (aiModel === "apisr") {
+      await runTool(aiWorker.pythonPath, ["-B", aiWorker.scriptPath, "--input", inputFramesDir, "--output", outputFramesDir, "--batch", "2"], { onStdout: aiWorker.progressParser(onProgress) });
+    } else {
+    const modelDir = path.join(path.dirname(tools.realesrganPath), "models");
+    let lastReportedPercent = -10;
+    await runTool(tools.realesrganPath, [
+      "-i",
+      inputFramesDir,
+      "-o",
+      outputFramesDir,
+      "-n",
+      "realesr-animevideov3",
+      "-s",
+      "2",
+      "-m",
+      modelDir,
+      "-j",
+      "4:2:4",
+      "-f",
+      "png"
+    ], {
+      cwd: path.dirname(tools.realesrganPath),
+      onStderr: (text) => {
+        const matches = [...String(text).matchAll(/(\d+(?:\.\d+)?)%/g)];
+        const percent = matches.length ? Math.floor(Number(matches[matches.length - 1][1])) : null;
+        if (percent === null || percent < lastReportedPercent + 5) return;
+        lastReportedPercent = percent;
+        onProgress({
+          stage: "enhance",
+          progress: Math.min(30, 5 + Math.round(percent * 0.25)),
+          message: `IA Anime: ${percent}% de ${inputFrames.length} images`
+        });
+      }
+    });
+
+    }
+    const outputFrames = (await fs.readdir(outputFramesDir)).filter((name) => name.endsWith(".png"));
+    if (outputFrames.length !== inputFrames.length || inputFrames.some(name => !outputFrames.includes(name))) {
+      throw new Error(`L'IA a produit ${outputFrames.length}/${inputFrames.length} images.`);
+    }
+
+    onProgress({
+      stage: "enhance",
+      progress: 31,
+      message: "Assemblage de la source amelioree"
+    });
+
+    await runTool(tools.ffmpegPath, [
+      "-hide_banner",
+      "-loglevel",
+      "warning",
+      "-y",
+      "-framerate",
+      String(roundedFps),
+      "-i",
+      enhancedPattern,
+      "-vf",
+      buildVideoFilter({ fps: roundedFps, size: DEFAULT_SIZE,
+        fitMode: options.fitMode === "contain" ? "contain" : "cover",
+        crop: { zoom: 1, x: 0, y: 0 } }),
+      "-an",
+      "-c:v",
+      "ffv1",
+      "-level",
+      "3",
+      "-pix_fmt",
+      "gbrp",
+      enhancedPath
+    ]);
+
+    await fs.rm(inputFramesDir, { recursive: true, force: true });
+    await fs.rm(outputFramesDir, { recursive: true, force: true });
+    return {
+      inputPath: enhancedPath,
+      options: {
+        ...options,
+        startTime: "",
+        endTime: "",
+        cropZoom: "1",
+        cropX: "0",
+        cropY: "0",
+        fitMode: "cover",
+        enhancement: "off"
+      }
+    };
+  } catch (error) {
+    await fs.rm(workDir, { recursive: true, force: true });
+    throw new Error(`Amelioration IA Anime impossible: ${compactError(error)}`);
+  }
+}
+
+function compactError(error) {
+  const lines = String(error.stderr || error.message || "Erreur inconnue")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const usefulLines = lines.filter((line) => !/Duped color/i.test(line));
+  const text = (usefulLines.length ? usefulLines : lines)
+    .slice(-5)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > 360 ? `...${text.slice(-360)}` : text;
+}
+
+function formatAttemptLabel(attempt) {
+  if (attempt.engine === "gifski") {
+    return `gifski ${attempt.size}px, ${attempt.fps} FPS, qualite ${attempt.quality}`;
+  }
+
+  return `FFmpeg ${attempt.size}px, ${attempt.fps} FPS, ${attempt.colors} couleurs`;
+}
+
+function attemptKey(attempt) {
+  return [
+    attempt.engine,
+    attempt.fps,
+    attempt.size,
+    attempt.colors || "",
+    attempt.quality || "",
+    attempt.dither || ""
+  ].join("|");
+}
+
+function nearestLowerSteps(steps, current, estimate, limit = 3) {
+  return steps
+    .filter((value) => value < current)
+    .sort((a, b) => Math.abs(a - estimate) - Math.abs(b - estimate) || b - a)
+    .slice(0, limit);
+}
+
+function nearestHigherSteps(steps, current, estimate, limit = 3) {
+  return steps
+    .filter((value) => value > current)
+    .sort((a, b) => Math.abs(a - estimate) - Math.abs(b - estimate) || a - b)
+    .slice(0, limit);
+}
+
+function addRefinement(refinements, existingKeys, attempt, patch, settings, reason) {
+  const refined = {
+    ...attempt,
+    ...patch,
+    refined: true,
+    reason
+  };
+  refined.score = refined.engine === "gifski"
+    ? scoreGifskiAttempt(refined, settings)
+    : scoreFfmpegAttempt(refined, settings);
+  const key = attemptKey(refined);
+  if (existingKeys.has(key)) return;
+  refinements.push(refined);
+  existingKeys.add(key);
+}
+
+function buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys) {
+  const settings = getBaseSettings(options);
+  const ratio = bytes / targetBytes;
+  const existingKeys = new Set(attemptedKeys);
+  const refinements = [];
+  const colorSteps = getColorSteps(settings.targetMiB);
+  const qualitySteps = getQualitySteps(settings.targetMiB);
+  const sizeSteps = getSizeSteps(settings.allowScaleDown, attempt.engine);
+
+  if (ratio > 1) {
+    if (attempt.engine === "ffmpeg") {
+      const estimatedColors = Math.max(48, Math.round(attempt.colors / Math.pow(ratio, 0.88)));
+      for (const colors of nearestLowerSteps(colorSteps, attempt.colors, estimatedColors, 3)) {
+        addRefinement(refinements, existingKeys, attempt, { colors }, settings, "colors-down");
+      }
+
+      if (attempt.dither === "sierra2_4a") {
+        addRefinement(refinements, existingKeys, attempt, { dither: "bayer:bayer_scale=4" }, settings, "dither-down");
+      } else if (attempt.dither?.startsWith("bayer")) {
+        addRefinement(refinements, existingKeys, attempt, { dither: "none" }, settings, "dither-down");
+      }
+    } else {
+      const estimatedQuality = Math.max(40, Math.round(attempt.quality / Math.pow(ratio, 0.92)));
+      for (const quality of nearestLowerSteps(qualitySteps, attempt.quality, estimatedQuality, 3)) {
+        addRefinement(refinements, existingKeys, attempt, { quality }, settings, "quality-down");
+      }
+    }
+
+    if (attempt.fps > 10) {
+      const rawFps = attempt.fps * (targetBytes / bytes);
+      const estimatedFps = Math.max(10, Math.min(attempt.fps - 1, Math.floor(rawFps)));
+      const fpsCandidates = uniqueNumbers([
+        Math.ceil(rawFps),
+        estimatedFps,
+        estimatedFps - 1,
+        Math.floor((attempt.fps + estimatedFps) / 2)
+      ])
+        .filter((fps) => fps >= 10 && fps < attempt.fps)
+        .sort((a, b) => b - a)
+        .slice(0, 3);
+
+      for (const fps of fpsCandidates) {
+        addRefinement(refinements, existingKeys, attempt, { fps }, settings, "fps-down");
+      }
+    }
+
+    return refinements.slice(0, 5);
+  }
+
+  const fillRatio = ratio;
+  if (fillRatio >= getTargetFill(settings.priority)) return [];
+
+  function addFpsUp() {
+    if (attempt.fps >= settings.maxFps) return;
+    const rawFps = attempt.fps * (targetBytes / Math.max(bytes, 1));
+    const fpsCandidates = uniqueNumbers([
+      Math.floor(rawFps),
+      Math.ceil(rawFps),
+      Math.ceil((attempt.fps + Math.min(settings.maxFps, Math.floor(rawFps))) / 2),
+      attempt.fps + 1
+    ])
+      .filter((fps) => fps > attempt.fps && fps <= settings.maxFps)
+      .sort((a, b) => Math.abs(a - rawFps) - Math.abs(b - rawFps) || b - a)
+      .slice(0, 3);
+
+    for (const fps of fpsCandidates) {
+      addRefinement(refinements, existingKeys, attempt, { fps }, settings, "fps-up");
+    }
+  }
+
+  function addVisualQualityUp() {
+    if (attempt.engine === "ffmpeg") {
+      const estimatedColors = Math.min(256, Math.round(attempt.colors * Math.pow(targetBytes / Math.max(bytes, 1), 0.74)));
+      for (const colors of nearestHigherSteps(colorSteps, attempt.colors, estimatedColors, 3)) {
+        addRefinement(refinements, existingKeys, attempt, { colors }, settings, "colors-up");
+      }
+
+      if (attempt.dither !== "sierra2_4a") {
+        addRefinement(refinements, existingKeys, attempt, { dither: "sierra2_4a" }, settings, "dither-up");
+      }
+    } else {
+      const estimatedQuality = Math.min(100, Math.round(attempt.quality * Math.pow(targetBytes / Math.max(bytes, 1), 0.7)));
+      for (const quality of nearestHigherSteps(qualitySteps, attempt.quality, estimatedQuality, 3)) {
+        addRefinement(refinements, existingKeys, attempt, { quality }, settings, "quality-up");
+      }
+    }
+  }
+
+  function addSizeUp() {
+    const estimatedSize = Math.min(DEFAULT_SIZE, Math.round(attempt.size * Math.sqrt(targetBytes / Math.max(bytes, 1))));
+    for (const size of nearestHigherSteps(sizeSteps, attempt.size, estimatedSize, 2)) {
+      addRefinement(refinements, existingKeys, attempt, { size }, settings, "size-up");
+    }
+  }
+
+  const upgradeOrder = settings.priority === "smooth"
+    ? [addFpsUp, addVisualQualityUp, addSizeUp]
+    : [addVisualQualityUp, addSizeUp, addFpsUp];
+
+  for (const addUpgrades of upgradeOrder) {
+    addUpgrades();
+  }
+
+  return refinements.slice(0, 6);
+}
+
+function getTargetFill(priority) {
+  return priority === "strict" ? 0.97 : 0.985;
+}
+
+function sanitizeOutputBaseName(value) {
+  const cleaned = String(value || "kraken")
+    .replace(/[^\w.\-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 100);
+  return cleaned || "kraken";
+}
+
+function buildFinalOutputName(inputPath, options, selected, ok) {
+  const base = sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken");
+  const targetMiB = normalizeTargetMiB(options.targetMiB || selected.targetMiB);
+  const fpsPart = selected.fps ? `${selected.fps}fps` : "autofps";
+  const enhancementPart = selected.enhancement === "anime-ai"
+    ? `${selected.aiModel === "apisr" ? "apisr" : "ia-anime"}-`
+    : selected.enhancement === "clean"
+      ? "nettoye-"
+      : "";
+  const statusPart = ok ? "kraken" : "kraken-trop-lourd";
+  return `${base}-${targetMiB}MiB-${fpsPart}-${enhancementPart}${statusPart}.gif`;
+}
+
+function successfulCandidateScore(candidate, targetBytes) {
+  const fill = Math.min(candidate.entry.bytes / targetBytes, 1);
+  return (candidate.entry.score || 0) + fill * 0.16;
+}
+
+function shouldReplaceSuccess(current, next, targetBytes) {
+  if (!current) return true;
+  const currentScore = successfulCandidateScore(current, targetBytes);
+  const nextScore = successfulCandidateScore(next, targetBytes);
+  return nextScore > currentScore + 0.002;
+}
+
+async function optimizeGif(inputPath, jobDir, options = {}) {
+  const result = await optimizeGifInternal(inputPath, jobDir, options);
+  if (normalizeEnhancement(options.enhancement) === "anime-ai") {
+    // Only remove this conversion's intermediate after a usable final exists.
+    if (await hasUsableFile(result.outputPath)) {
+      await fs.rm(path.join(jobDir, "enhancement"), { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  return result;
+}
+
+async function optimizeGifInternal(inputPath, jobDir, options = {}) {
+  const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+  const tools = await getToolStatus();
+  if (!tools.ffmpeg) {
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+  }
+
+  const targetMiB = normalizeTargetMiB(options.targetMiB);
+  const enhancement = normalizeEnhancement(options.enhancement);
+  const targetBytes = targetMiB * ONE_MIB;
+  const outputDir = path.join(jobDir, "output");
+  await fs.mkdir(outputDir, { recursive: true });
+
+  onProgress({
+    stage: "analyse",
+    progress: 3,
+    message: "Analyse de la video"
+  });
+
+  const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
+  const durationSeconds = getEffectiveDuration(sourceDurationSeconds, options);
+  let workingInputPath = inputPath;
+  let workingOptions = { ...options, enhancement };
+  if (enhancement === "anime-ai") {
+    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
+    workingInputPath = prepared.inputPath;
+    workingOptions = prepared.options;
+  }
+  const attempts = [];
+  const plan = buildAttemptPlan(workingOptions, tools);
+  const enhancementProgressOffset = enhancement === "anime-ai" ? 26 : 0;
+  const fitMode = workingOptions.fitMode === "contain" ? "contain" : "cover";
+  const encodeOptions = {
+    ...workingOptions,
+    fitMode
+  };
+
+  onProgress({
+    stage: "plan",
+    progress: 7 + enhancementProgressOffset,
+    totalAttempts: plan.length,
+    tools,
+    durationSeconds,
+    message: tools.gifski && (options.engine || "auto") !== "ffmpeg"
+      ? "Preparation des essais avec gifski"
+      : "Preparation des essais avec FFmpeg"
+  });
+
+  let bestOverLimit = null;
+  let bestSuccess = null;
+  let gifskiDisabled = false;
+  let reductionAttemptsAdded = 0;
+  let polishAttemptsAdded = 0;
+  const maxReductionAttempts = 12;
+  const maxPolishAttempts = 8;
+  const targetFill = getTargetFill(options.priority || "quality");
+  const attemptedKeys = new Set();
+
+  for (let index = 0; index < plan.length; index += 1) {
+    const attempt = plan[index];
+    if (attempt.engine === "gifski" && gifskiDisabled) continue;
+    const key = attemptKey(attempt);
+    if (attemptedKeys.has(key)) continue;
+    attemptedKeys.add(key);
+
+    const attemptNumber = attempts.length + 1;
+    const attemptName = `attempt-${String(attemptNumber).padStart(2, "0")}.gif`;
+    const palettePath = path.join(outputDir, `palette-${String(attemptNumber).padStart(2, "0")}.png`);
+    const preparedVideoPath = path.join(outputDir, `gifski-source-${String(attemptNumber).padStart(2, "0")}.mp4`);
+    const attemptPath = path.join(outputDir, attemptName);
+    const baseProgress = 8 + enhancementProgressOffset +
+      Math.round((index / Math.max(plan.length, 1)) * (86 - enhancementProgressOffset));
+
+    onProgress({
+      stage: attempt.engine,
+      progress: baseProgress,
+      currentAttempt: attemptNumber,
+      totalAttempts: plan.length,
+      message: `${attempt.refined ? "Affinage" : "Essai"} ${attemptNumber}/${plan.length} - ${formatAttemptLabel(attempt)}`
+    });
+
+    const startedAt = Date.now();
+    try {
+      if (attempt.engine === "gifski") {
+        await encodeWithGifski(tools, workingInputPath, attemptPath, preparedVideoPath, attempt, encodeOptions);
+      } else {
+        await encodeWithFfmpeg(tools.ffmpegPath, workingInputPath, attemptPath, palettePath, attempt, encodeOptions);
+      }
+
+      const bytes = await fileSizeBytes(attemptPath);
+      const entry = {
+        index: attemptNumber,
+        engine: attempt.engine,
+        refined: Boolean(attempt.refined),
+        reason: attempt.reason || null,
+        bytes,
+        mib: Number((bytes / ONE_MIB).toFixed(2)),
+        targetMiB,
+        enhancement,
+        aiModel: enhancement === "anime-ai" ? aiWorker.normalizeAiModel(options.aiModel) : null,
+        ok: bytes <= targetBytes,
+        elapsedSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)),
+        fps: attempt.fps,
+        colors: attempt.colors || null,
+        quality: attempt.quality || null,
+        size: attempt.size,
+        dither: attempt.dither || null,
+        score: Number((attempt.score || 0).toFixed(4)),
+        fill: Number((bytes / targetBytes).toFixed(4))
+      };
+      attempts.push(entry);
+
+      onProgress({
+        stage: attempt.engine,
+        progress: Math.min(96, baseProgress + Math.ceil(86 / Math.max(plan.length, 1))),
+        currentAttempt: attemptNumber,
+        totalAttempts: plan.length,
+        attempt: entry,
+        attempts,
+        message: entry.ok
+          ? `Profil retenu a ${entry.mib} MiB`
+          : `Essai trop lourd a ${entry.mib} MiB`
+      });
+
+      const candidate = { entry, path: attemptPath };
+      if (entry.ok) {
+        if (shouldReplaceSuccess(bestSuccess, candidate, targetBytes)) {
+          if (bestSuccess && bestSuccess.path !== attemptPath) {
+            await fs.rm(bestSuccess.path, { force: true });
+          }
+          bestSuccess = candidate;
+        } else {
+          await fs.rm(attemptPath, { force: true });
+        }
+      } else if (!bestOverLimit || bytes < bestOverLimit.entry.bytes) {
+        if (bestOverLimit) {
+          await fs.rm(bestOverLimit.path, { force: true });
+        }
+        bestOverLimit = candidate;
+      } else {
+        await fs.rm(attemptPath, { force: true });
+      }
+
+      const refinements = buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys);
+      const polishing = Boolean(bestSuccess);
+      const remainingAdaptive = polishing
+        ? Math.max(0, maxPolishAttempts - polishAttemptsAdded)
+        : Math.max(0, maxReductionAttempts - reductionAttemptsAdded);
+      const selectedRefinements = refinements.slice(0, remainingAdaptive);
+      if (selectedRefinements.length) {
+        if (polishing) polishAttemptsAdded += selectedRefinements.length;
+        else reductionAttemptsAdded += selectedRefinements.length;
+        plan.splice(index + 1, 0, ...selectedRefinements);
+        onProgress({
+          stage: attempt.engine,
+          progress: Math.min(96, baseProgress + 1),
+          currentAttempt: attemptNumber,
+          totalAttempts: plan.length,
+          attempts,
+          message: entry.ok
+            ? "Polissage ajoute pour se rapprocher de la limite"
+            : "Affinage ajoute pour reduire sans casser la fluidite"
+        });
+        continue;
+      }
+
+      if (bestSuccess && bestSuccess.entry.bytes >= targetBytes * targetFill) {
+        break;
+      }
+
+      if (bestSuccess) {
+        break;
+      }
+    } catch (error) {
+      const failedEntry = {
+        index: attemptNumber,
+        engine: attempt.engine,
+        failed: true,
+        refined: Boolean(attempt.refined),
+        reason: attempt.reason || null,
+        error: compactError(error),
+        elapsedSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)),
+        fps: attempt.fps,
+        colors: attempt.colors || null,
+        quality: attempt.quality || null,
+        size: attempt.size,
+        dither: attempt.dither || null
+      };
+      attempts.push(failedEntry);
+
+      onProgress({
+        stage: "fallback",
+        progress: baseProgress,
+        currentAttempt: attemptNumber,
+        totalAttempts: plan.length,
+        attempt: failedEntry,
+        attempts,
+        message: attempt.engine === "gifski"
+          ? "gifski a echoue, passage au profil suivant"
+          : "Un essai FFmpeg a echoue"
+      });
+
+      if (attempt.engine === "gifski" && (options.engine || "auto") === "auto") {
+        gifskiDisabled = true;
+        continue;
+      }
+
+      if (attempt.engine === "gifski") {
+        throw new Error(`gifski n'a pas pu encoder cette video: ${failedEntry.error}`);
+      }
+    } finally {
+      await fs.rm(palettePath, { force: true });
+      await fs.rm(preparedVideoPath, { force: true });
+    }
+  }
+
+  const selected = bestSuccess || bestOverLimit;
+  if (!selected) {
+    throw new Error("La conversion n'a produit aucun GIF exploitable.");
+  }
+
+  const finalName = buildFinalOutputName(inputPath, options, selected.entry, Boolean(bestSuccess));
+  const finalPath = path.join(outputDir, finalName);
+  if (selected.path !== finalPath) {
+    await fs.copyFile(selected.path, finalPath);
+  }
+
+  onProgress({
+    stage: bestSuccess ? "complete" : "warning",
+    progress: 100,
+    attempts,
+    selected: selected.entry,
+    message: bestSuccess
+      ? "GIF genere sous la limite"
+      : "Meilleur essai genere, encore au-dessus de la limite"
+  });
+
+  return {
+    ok: Boolean(bestSuccess),
+    outputPath: finalPath,
+    outputName: finalName,
+    durationSeconds,
+    selected: selected.entry,
+    attempts,
+    targetBytes,
+    targetMiB,
+    tools
+  };
+}
+
+module.exports = {
+  probeVideo,
+  buildNativeAnimeFilter,
+  buildVideoFilter,
+  getSizeSteps,
+  normalizeOutputSize,
+  prepareAnimeEnhancedSource,
+  getToolStatus,
+  getPublicConfig,
+  savePublicConfig,
+  optimizeGif
+};
+

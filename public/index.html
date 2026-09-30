@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kraken GIF Optimizer</title>
+    <link rel="icon" href="/app-icon.ico" sizes="any">
+    <link rel="apple-touch-icon" href="/app-icon.png">
+    <script>
+      document.documentElement.dataset.theme = localStorage.getItem("kraken-theme") || "dark";
+    </script>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">NZXT Kraken Elite 360 RGB</p>
+            <h1>Kraken GIF Optimizer</h1>
+            <div class="spec-row">
+              <span>640 x 640</span>
+              <span>Affinage FPS</span>
+              <span>32 a 300 MiB</span>
+            </div>
+          </div>
+          <div class="topbar-side">
+            <div class="status-pills" id="toolStatus" aria-live="polite">
+              <span class="pill pending">Verification</span>
+            </div>
+            <fieldset class="theme-panel" aria-label="Mode visuel">
+              <legend>Mode visuel</legend>
+              <div class="theme-switch" id="themeSwitch">
+                <label>
+                  <input type="radio" name="theme" value="dark" checked>
+                  <span>Sombre</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="anime">
+                  <span>Anime nuit</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="anime-oled">
+                  <span>Anime OLED</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="manga">
+                  <span>Manga noir</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="kraken">
+                  <span>Kraken</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="cyber">
+                  <span>Cyber</span>
+                </label>
+                <label>
+                  <input type="radio" name="theme" value="ember">
+                  <span>Rouge nuit</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </header>
+
+        <div class="main-grid">
+          <form id="convertForm" class="panel setup-panel">
+            <section class="link-panel">
+              <div class="link-head">
+                <div>
+                  <p class="eyebrow">Source web</p>
+                  <h2>Lien TikTok</h2>
+                </div>
+                <span id="tiktokStatusBadge">yt-dlp</span>
+              </div>
+              <div class="url-field">
+                <input id="tiktokUrlInput" type="url" spellcheck="false" placeholder="https://www.tiktok.com/@.../video/...">
+                <button class="secondary-button" id="addTiktokButton" type="button">Ajouter</button>
+              </div>
+              <p id="tiktokMessage" class="source-message" role="status" aria-live="polite"></p>
+            </section>
+
+            <label class="dropzone" id="dropzone">
+              <input id="videoFile" name="video" type="file" accept="video/mp4,video/*" multiple>
+              <span class="drop-glyph" aria-hidden="true"></span>
+              <span class="drop-title">Deposer des MP4</span>
+              <span class="drop-meta" id="fileMeta">Clips courts, idealement autour de 30 secondes</span>
+            </label>
+
+            <section class="queue-panel" id="queuePanel" hidden>
+              <div class="queue-head">
+                <div>
+                  <p class="eyebrow">File</p>
+                  <h2 id="queueTitle">0 video</h2>
+                </div>
+                <div class="queue-head-actions">
+                  <span id="queueSummary">Pret</span>
+                  <button class="ghost-button queue-pause-button" id="pauseQueueButton" type="button" disabled>
+                    Pause
+                  </button>
+                  <button class="ghost-button queue-mode-button" id="applyQueueModeButton" type="button" disabled>
+                    Même mode pour tous
+                  </button>
+                  <button class="secondary-button queue-run-button" id="convertQueueButton" type="button" disabled>
+                    Convertir la file
+                  </button>
+                </div>
+              </div>
+              <p class="queue-hint">Glisse une ligne pour la réordonner. Double-clique son nom ou utilise ✎ pour le personnaliser ; la pause intervient après l’élément en cours et une erreur est relancée automatiquement.</p>
+              <div class="queue-list" id="queueList"></div>
+            </section>
+
+            <section class="profile-panel" aria-labelledby="profileHeading">
+              <div class="profile-head">
+                <div>
+                  <p class="eyebrow">Profils</p>
+                  <h2 id="profileHeading">Choisir un mode</h2>
+                </div>
+                <span class="profile-note">Sortie toujours au moins en 640 × 640</span>
+              </div>
+              <div class="profile-grid">
+                <button type="button" class="profile-button" data-preset="nzxt32" aria-pressed="false">
+                  <strong>NZXT CAM 32</strong>
+                  <span>32 MiB · 50 FPS</span>
+                  <small>Sans IA d’upscale</small>
+                </button>
+                <button type="button" class="profile-button" data-preset="nzxt60" aria-pressed="false">
+                  <strong>NZXT CAM 60</strong>
+                  <span>60 MiB · 50 FPS</span>
+                  <small>Sans IA d’upscale</small>
+                </button>
+                <button type="button" class="profile-button" data-preset="luma100" aria-pressed="false">
+                  <strong>Luma 100</strong>
+                  <span>100 MiB · 60 FPS</span>
+                  <small>IA d’upscale · qualité max</small>
+                </button>
+                <button type="button" class="profile-button" data-preset="luma200" aria-pressed="false">
+                  <strong>Luma 200</strong>
+                  <span>200 MiB · 60 FPS</span>
+                  <small>IA d’upscale · qualité max</small>
+                </button>
+                <button type="button" class="profile-button" data-preset="luma250" aria-pressed="false">
+                  <strong>Luma 250</strong>
+                  <span>250 MiB · 60 FPS</span>
+                  <small>IA d’upscale · qualité max</small>
+                </button>
+                <button type="button" class="profile-button" data-preset="luma300" aria-pressed="false">
+                  <strong>Luma 300</strong>
+                  <span>300 MiB · 60 FPS</span>
+                  <small>IA d’upscale · qualité max</small>
+                </button>
+              </div>
+            </section>
+
+            <details class="advanced-settings" id="advancedSettings">
+              <summary>
+                <span class="advanced-summary-title">Paramètres avancés</span>
+                <span class="advanced-summary-note">Moteur, FPS, IA, cadrage et outils</span>
+              </summary>
+              <div class="advanced-settings-body">
+                <input type="hidden" name="timing" value="locked">
+
+                <div class="controls-grid">
+              <fieldset>
+                <legend>Taille cible</legend>
+                <div class="segmented three">
+                  <label>
+                    <input type="radio" name="targetMiB" value="32">
+                    <span>32 MiB</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="targetMiB" value="60" checked>
+                    <span>60 MiB</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="targetMiB" value="100">
+                    <span>100 MiB</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="targetMiB" value="200">
+                    <span>200 MiB</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="targetMiB" value="250">
+                    <span>250 MiB</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="targetMiB" value="300">
+                    <span>300 MiB</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Moteur</legend>
+                <div class="segmented three">
+                  <label>
+                    <input type="radio" name="engine" value="auto" checked>
+                    <span>Auto</span>
+                  </label>
+                  <label id="gifskiOption">
+                    <input type="radio" name="engine" value="gifski">
+                    <span>gifski</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="engine" value="ffmpeg">
+                    <span>FFmpeg</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Priorite</legend>
+                <div class="segmented three">
+                  <label>
+                    <input type="radio" name="priority" value="quality" checked>
+                    <span>Qualite</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="priority" value="smooth">
+                    <span>Fluide</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="priority" value="strict">
+                    <span>Strict</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Image</legend>
+                <div class="segmented">
+                  <label>
+                    <input type="radio" name="fitMode" value="cover" checked>
+                    <span>Recadrer</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="fitMode" value="contain">
+                    <span>Bandes</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset class="enhancement-fieldset">
+                <legend>Amelioration</legend>
+                <div class="segmented three">
+                  <label>
+                    <input type="radio" name="enhancement" value="off" checked>
+                    <span>Original</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="enhancement" value="clean">
+                    <span>Nettoyage</span>
+                  </label>
+                  <label id="animeEnhanceOption">
+                    <input type="radio" name="enhancement" value="anime-ai">
+                    <span>IA Anime</span>
+                  </label>
+                </div>
+                <label id="aiModelField" hidden>
+                  <span>Moteur IA</span>
+                  <select id="aiModel" name="aiModel">
+                    <option value="realesrgan">Real-ESRGAN · rapide</option>
+                    <option value="apisr">APISR ×2 · contours anime</option>
+                  </select>
+                </label>
+                <p class="enhancement-hint" id="enhancementHint">Aucun traitement supplementaire.</p>
+                <a class="enhancement-hint" href="/ai-comparison/index.html" target="_blank" rel="noopener">Voir les essais comparatifs des moteurs</a>
+              </fieldset>
+
+              <label class="range-field">
+                <span>FPS max</span>
+                <output id="fpsOutput">50</output>
+                <input id="maxFps" name="maxFps" type="range" min="10" max="60" step="5" value="50">
+              </label>
+
+              <label class="toggle-row">
+                <input type="checkbox" name="allowScaleDown" value="true" disabled>
+                <span>Autoriser une sortie sous 640 px (indisponible)</span>
+              </label>
+                </div>
+
+            <section class="tool-config-panel">
+              <div class="tool-config-head">
+                <div>
+                  <p class="eyebrow">Outils optionnels</p>
+                  <h2>Configuration moteur</h2>
+                </div>
+                <div class="config-badges">
+                  <span id="gifskiConfigBadge">gifski</span>
+                  <span id="ytdlpConfigBadge">yt-dlp</span>
+                  <span id="realesrganConfigBadge">IA Anime</span>
+                </div>
+              </div>
+              <label class="path-field">
+                <span>Chemin gifski.exe</span>
+                <input id="gifskiPathInput" type="text" spellcheck="false" placeholder="C:\Tools\gifski\gifski.exe">
+              </label>
+              <label class="path-field">
+                <span>Chemin yt-dlp.exe</span>
+                <input id="ytdlpPathInput" type="text" spellcheck="false" placeholder="C:\Tools\yt-dlp\yt-dlp.exe">
+              </label>
+              <label class="path-field">
+                <span>Chemin Real-ESRGAN</span>
+                <input id="realesrganPathInput" type="text" spellcheck="false" placeholder="C:\Tools\realesrgan\realesrgan-ncnn-vulkan.exe">
+              </label>
+              <div class="tool-config-actions">
+                <button class="secondary-button" id="saveGifskiPathButton" type="button">Enregistrer</button>
+                <button class="ghost-button" id="clearGifskiPathButton" type="button">Effacer gifski</button>
+                <button class="ghost-button" id="clearYtdlpPathButton" type="button">Effacer yt-dlp</button>
+                <button class="ghost-button" id="clearRealesrganPathButton" type="button">IA auto</button>
+                <span id="gifskiConfigMessage" role="status" aria-live="polite"></span>
+              </div>
+            </section>
+
+            <section class="advanced-panel">
+              <div class="advanced-head">
+                <div>
+                  <p class="eyebrow">Avance</p>
+                  <h2>Extrait et cadrage</h2>
+                </div>
+                <span id="estimateBadge">Estimation en attente</span>
+              </div>
+
+              <div class="advanced-grid">
+                <label class="number-field">
+                  <span>Debut</span>
+                  <input id="startTime" name="startTime" type="number" min="0" step="0.1" placeholder="0.0">
+                </label>
+                <label class="number-field">
+                  <span>Fin</span>
+                  <input id="endTime" name="endTime" type="number" min="0" step="0.1" placeholder="auto">
+                </label>
+                <label class="range-field">
+                  <span>Zoom cadrage</span>
+                  <output id="cropZoomOutput">1.00x</output>
+                  <input id="cropZoom" name="cropZoom" type="range" min="1" max="2" step="0.01" value="1">
+                </label>
+                <label class="range-field">
+                  <span>Horizontal</span>
+                  <output id="cropXOutput">0</output>
+                  <input id="cropX" name="cropX" type="range" min="-100" max="100" step="1" value="0">
+                </label>
+                <label class="range-field">
+                  <span>Vertical</span>
+                  <output id="cropYOutput">0</output>
+                  <input id="cropY" name="cropY" type="range" min="-100" max="100" step="1" value="0">
+                </label>
+                <label class="text-field export-field">
+                  <span>Commentaire nom</span>
+                  <input id="exportLabel" name="exportLabel" type="text" maxlength="42" spellcheck="false" placeholder="optionnel">
+                </label>
+              </div>
+
+              <div class="estimate-panel" id="estimatePanel">
+                Selectionne une video pour obtenir une estimation.
+              </div>
+            </section>
+              </div>
+            </details>
+
+            <div class="actions">
+              <button class="primary-button" id="convertButton" type="submit" disabled>
+                Generer le GIF
+              </button>
+              <div class="run-state" id="runState" role="status" aria-live="polite"></div>
+            </div>
+          </form>
+
+          <aside class="panel monitor-panel">
+            <div class="device-preview">
+              <div class="screen-ring">
+                <video id="videoPreview" loop playsinline hidden></video>
+                <img id="gifPreview" alt="Apercu du GIF genere" hidden>
+                <div class="screen-placeholder" id="screenPlaceholder">
+                  <span>640</span>
+                </div>
+              </div>
+              <div class="preview-switch" id="previewSwitch" hidden>
+                <button class="preview-button active" type="button" data-preview-mode="source">Source</button>
+                <button class="preview-button" type="button" data-preview-mode="gif">GIF</button>
+              </div>
+              <div class="preview-source" id="previewSourceLabel">Aucune source</div>
+
+              <section class="preview-editor" id="previewEditor" hidden>
+                <div class="preview-editor-head">
+                  <div>
+                    <span>Lecture</span>
+                    <strong id="timelineCurrentLabel">0:00.0</strong>
+                  </div>
+                  <div>
+                    <span>Extrait</span>
+                    <strong id="timelineDurationLabel">0.0s</strong>
+                  </div>
+                </div>
+                <p class="preview-control-hint" id="previewControlHint" aria-live="polite"></p>
+
+                <div class="selection-timeline" id="selectionTimeline">
+                  <span class="selection-window" id="timelineSelection"></span>
+                  <span class="selection-playhead" id="timelinePlayhead"></span>
+                  <input class="timeline-handle timeline-start" id="timelineStart" type="range" min="0" max="1" step="0.1" value="0" aria-label="Debut de l'extrait">
+                  <input class="timeline-handle timeline-end" id="timelineEnd" type="range" min="0" max="1" step="0.1" value="1" aria-label="Fin de l'extrait">
+                </div>
+
+                <input class="timeline-scrubber" id="timelineScrubber" type="range" min="0" max="1" step="0.05" value="0" aria-label="Position de lecture">
+
+                <div class="transport-controls">
+                  <button class="transport-icon" id="playPauseButton" type="button" title="Lire ou mettre en pause" aria-label="Lire">
+                    <span id="playPauseIcon" aria-hidden="true">&#9654;</span>
+                  </button>
+                  <button class="transport-icon" id="muteButton" type="button" title="Couper le son" aria-label="Muet" aria-pressed="false">
+                    <span id="muteIcon" aria-hidden="true">&#128266;</span>
+                  </button>
+                  <button class="mark-button" id="markStartButton" type="button">Debut ici</button>
+                  <button class="mark-button" id="markEndButton" type="button">Fin ici</button>
+                  <button class="transport-icon" id="jumpStartButton" type="button" title="Revenir au debut de l'extrait" aria-label="Revenir au debut">
+                    <span aria-hidden="true">|&lt;</span>
+                  </button>
+                </div>
+
+                <div class="volume-row">
+                  <label class="volume-label" for="volumeSlider">Volume</label>
+                  <input class="volume-slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Volume de la source">
+                  <span class="volume-value" id="volumeValue">100 %</span>
+                </div>
+              </section>
+
+              <section class="palette-panel" id="palettePanel" hidden>
+                <div class="palette-head">
+                  <div>
+                    <span>Palette video</span>
+                    <strong id="paletteStatus">En attente</strong>
+                  </div>
+                  <button class="palette-mini-button" id="paletteResetButton" type="button">Theme</button>
+                </div>
+                <div class="palette-swatches" id="paletteSwatches" aria-label="Couleurs extraites"></div>
+                <div class="palette-actions">
+                  <button class="palette-button" id="paletteFrameButton" type="button">Image</button>
+                  <button class="palette-button" id="paletteClipButton" type="button">Extrait</button>
+                  <button class="palette-button" id="paletteApplyButton" type="button">Appliquer</button>
+                  <button class="palette-button" id="paletteCopyButton" type="button">Copier</button>
+                </div>
+                <div class="palette-copy" id="paletteCopyText">Aucune palette.</div>
+              </section>
+            </div>
+
+            <div class="progress-area">
+              <div class="progress-head">
+                <div>
+                  <p class="eyebrow">Avancement</p>
+                  <h2 id="progressTitle">En attente</h2>
+                </div>
+                <strong id="progressPercent">0%</strong>
+              </div>
+              <div class="meter" aria-hidden="true">
+                <span id="progressBar"></span>
+              </div>
+              <p class="progress-message" id="progressMessage">Selectionne une video pour commencer.</p>
+
+              <ol class="progress-steps" id="progressSteps">
+                <li data-step="upload">Import</li>
+                <li data-step="analyse">Analyse</li>
+                <li data-step="plan">Profils</li>
+                <li data-step="encode">Encodage</li>
+                <li data-step="complete">Final</li>
+              </ol>
+
+              <div class="attempts" id="attempts" aria-live="polite"></div>
+            </div>
+          </aside>
+        </div>
+
+        <section class="result-panel" id="resultPanel" hidden>
+          <div>
+            <p class="eyebrow">Resultat</p>
+            <h2 id="resultTitle">GIF pret</h2>
+            <p id="resultMeta"></p>
+          </div>
+          <div class="result-stats" id="resultStats"></div>
+          <div class="result-actions">
+            <button class="secondary-button" id="optimizeMoreButton" type="button">Optimiser plus</button>
+            <button class="luma-button" id="addToLumaButton" type="button" hidden>Ajouter à Luma</button>
+            <a class="download-button" id="downloadLink" href="#" download>Telecharger</a>
+          </div>
+        </section>
+
+        <section class="panel history-panel">
+          <div class="history-head">
+            <div>
+              <p class="eyebrow">Historique</p>
+              <h2 id="historyTitle">Conversions recentes</h2>
+            </div>
+            <button class="secondary-button" id="cleanupButton" type="button">Nettoyer</button>
+          </div>
+          <div class="history-list" id="historyList"></div>
+        </section>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
