@@ -1,6 +1,6 @@
 Option Explicit
 
-Const APP_VERSION = "2026-09-13-apisr-cuda"
+Const APP_VERSION = "2026-09-30-luma-mp4"
 
 Dim shell, fileSystem, scriptDirectory, nodePath, appUrl, command, attempt, testMode
 Set shell = CreateObject("WScript.Shell")

@@ -4,7 +4,7 @@ const fs = require("fs/promises");
 const fsSync = require("fs");
 const http = require("http");
 const path = require("path");
-const { getPublicConfig, getToolStatus, optimizeGif, savePublicConfig } = require("./encoder");
+const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig } = require("./encoder");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT_DIR, "public");
@@ -19,7 +19,7 @@ const MAX_UPLOAD_BYTES = 750 * 1024 * 1024;
 const MAX_TIKTOK_BYTES = 4 * 1024 * 1024 * 1024;
 const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
-const APP_VERSION = "2026-09-13-apisr-cuda";
+const APP_VERSION = "2026-09-30-luma-mp4";
 const CHROME_FALLBACK_TIMEOUT_MS = 45 * 1000;
 const TIKTOK_SEARCH_TIMEOUT_MS = 55 * 1000;
 const CHROME_FALLBACK_MAX_HTML_BYTES = 24 * 1024 * 1024;
@@ -113,6 +113,7 @@ function toPublicJob(job) {
     inputUrl: job.inputName ? `/api/jobs/${job.id}/input` : null,
     sourceType: job.sourceType,
     targetMiB: job.targetMiB,
+    outputFormat: job.outputFormat || normalizeOutputFormat(job.fields?.outputFormat),
     accountName: job.accountName,
     accountSlug: job.accountSlug,
     engine: job.engine,
@@ -152,6 +153,7 @@ function toHistoryEntry(job) {
     accountName: publicJob.accountName,
     accountSlug: publicJob.accountSlug,
     targetMiB: publicJob.targetMiB,
+    outputFormat: publicJob.outputFormat,
     engine: publicJob.engine,
     enhancement: publicJob.enhancement,
     aiModel: publicJob.aiModel,
@@ -388,7 +390,7 @@ async function findHistoryJob(jobId) {
   return history.find((entry) => entry.id === jobId) || null;
 }
 
-function resolveCompletedGif(job) {
+function resolveCompletedOutput(job) {
   if (!job || job.status !== "complete" || !job.outputName) return null;
   if (!/^[\w.\-]+$/.test(job.outputName)) return null;
   const jobDir = resolveJobDir(job.id);
@@ -430,7 +432,7 @@ function requestLumaMediaImport(sourcePath) {
           return;
         }
         if ((response.statusCode || 500) >= 400 || payload.success !== true) {
-          const error = new Error(payload.error?.message || "Luma a refuse le GIF.");
+          const error = new Error(payload.error?.message || "Luma a refuse le media.");
           error.statusCode = response.statusCode === 404 ? 409 : response.statusCode || 502;
           reject(error);
           return;
@@ -456,23 +458,23 @@ function requestLumaMediaImport(sourcePath) {
 
 async function handleAddJobToLuma(req, res, jobId) {
   const job = await findHistoryJob(jobId);
-  const filePath = resolveCompletedGif(job);
+  const filePath = resolveCompletedOutput(job);
   if (!filePath) {
-    sendJson(res, 404, { ok: false, error: "GIF termine introuvable." });
+    sendJson(res, 404, { ok: false, error: "Resultat termine introuvable." });
     return;
   }
   try {
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) throw new Error("not a file");
   } catch {
-    sendJson(res, 404, { ok: false, error: "Le fichier GIF n'existe plus." });
+    sendJson(res, 404, { ok: false, error: "Le fichier resultat n'existe plus." });
     return;
   }
 
   const media = await requestLumaMediaImport(filePath);
   sendJson(res, 200, {
     ok: true,
-    message: "GIF ajoute aux medias Luma.",
+    message: /.mp4$/i.test(filePath) ? "MP4 ajoute aux medias Luma." : "GIF ajoute aux medias Luma.",
     media
   });
 }
@@ -1403,6 +1405,7 @@ async function handleConvert(req, res) {
 
   const result = await optimizeGif(inputPath, jobDir, {
     targetMiB: fields.targetMiB,
+    outputFormat: fields.outputFormat,
     maxFps: fields.maxFps,
     priority: fields.priority,
     fitMode: fields.fitMode,
@@ -1422,7 +1425,9 @@ async function handleConvert(req, res) {
 
   sendJson(res, 200, {
     ok: result.ok,
-    message: result.ok
+    message: result.format === "mp4"
+      ? "MP4 pour Luma pret."
+      : result.ok
       ? "GIF genere sous la limite."
       : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.",
     downloadUrl: `/downloads/${jobId}/${encodeURIComponent(result.outputName)}`,
@@ -1463,6 +1468,7 @@ function getFieldsFromJsonBody(body) {
   const rawFields = body && typeof body.fields === "object" && body.fields !== null ? body.fields : body;
   return {
     targetMiB: normalizeTargetMiB(rawFields.targetMiB),
+    outputFormat: normalizeOutputFormat(rawFields.outputFormat),
     maxFps: rawFields.maxFps,
     priority: rawFields.priority,
     fitMode: rawFields.fitMode,
@@ -1524,6 +1530,7 @@ async function handleCreateJob(req, res) {
     ...getBatchMetadata(fields),
     jobDir,
     targetMiB: normalizeTargetMiB(fields.targetMiB),
+    outputFormat: normalizeOutputFormat(fields.outputFormat),
     engine: fields.engine || "auto",
     enhancement: fields.enhancement || "off",
     currentAttempt: 0,
@@ -1586,6 +1593,7 @@ async function handleCreateUrlJob(req, res) {
     ...getBatchMetadata(fields),
     jobDir,
     targetMiB: normalizeTargetMiB(fields.targetMiB),
+    outputFormat: normalizeOutputFormat(fields.outputFormat),
     engine: fields.engine || "auto",
     enhancement: fields.enhancement || "off",
     currentAttempt: 0,
@@ -1659,6 +1667,7 @@ async function handleCreateSourceJob(req, res) {
     ...getBatchMetadata(fields),
     jobDir,
     targetMiB: normalizeTargetMiB(fields.targetMiB),
+    outputFormat: normalizeOutputFormat(fields.outputFormat),
     engine: fields.engine || "auto",
     enhancement: fields.enhancement || "off",
     currentAttempt: 0,
@@ -1720,6 +1729,7 @@ async function runJob(job) {
 
   const result = await optimizeGif(job.inputPath, job.jobDir, {
     targetMiB: fields.targetMiB,
+    outputFormat: fields.outputFormat,
     maxFps: fields.maxFps,
     priority: fields.priority,
     fitMode: fields.fitMode,
@@ -1752,7 +1762,9 @@ async function runJob(job) {
     ok: result.ok,
     progress: 100,
     stage: result.ok ? "complete" : "warning",
-    message: result.ok
+    message: result.format === "mp4"
+      ? "MP4 pour Luma pret."
+      : result.ok
       ? "GIF genere sous la limite."
       : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.",
     downloadUrl: `/downloads/${job.id}/${encodeURIComponent(result.outputName)}`,
@@ -1786,10 +1798,16 @@ async function handleDownload(req, res, url) {
     return;
   }
 
+  if (path.extname(filePath).toLowerCase() === ".mp4") {
+    // Apercu <video> : lecture en boucle et deplacement exigent les requetes Range.
+    await serveVideoFile(req, res, filePath);
+    return;
+  }
+
   try {
     const stat = await fs.stat(filePath);
     res.writeHead(200, {
-      "content-type": "image/gif",
+      "content-type": MIME_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream",
       "content-length": stat.size,
       "content-disposition": `attachment; filename="${fileName}"`
     });

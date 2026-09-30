@@ -11,8 +11,10 @@ Application locale Windows pour convertir une video MP4 courte en GIF optimise p
 
 ## Profils rapides
 
-Les six boutons de profil donnent directement les modes de sortie courants :
+Les boutons de profil donnent directement les modes de sortie courants :
 
+- `Luma MP4`: vidéo H.264 640 x 640 pour Luma, FPS de la source jusqu'à 60,
+  IA d'upscale Real-ESRGAN, sans cible de taille (voir plus bas) ;
 - `NZXT CAM 32`: cible 32 MiB, 50 FPS maximum, sans IA d'upscale ;
 - `NZXT CAM 60`: cible 60 MiB, 50 FPS maximum, sans IA d'upscale ;
 - `Luma 100`, `Luma 200`, `Luma 250` et `Luma 300`: cible correspondante,
@@ -22,6 +24,32 @@ Les réglages précis sont regroupés dans `Paramètres avancés`. Ils peuvent
 modifier le profil choisi avant la conversion. La sortie finale est toujours
 au minimum en 640 x 640, même si une ancienne file ou une requête demande une
 résolution plus basse.
+
+## MP4 pour Luma
+
+Luma accepte aussi une vidéo en entrée. Il la décode une seule fois vers son
+cache Kraken : la taille du fichier ne compte donc pas, et les compromis du GIF
+(palette de 256 couleurs, tramage, baisse de FPS pour tenir une cible en MiB)
+deviennent des pertes inutiles. Le format `MP4 pour Luma` (profil `Luma MP4`
+ou `Paramètres avancés > Format`) remplace toute la boucle d'essais GIF par une
+seule passe H.264 : 640 x 640, CRF 12, `yuv420p`, sans son, au FPS de la
+source plafonné à 60 (jamais d'images dupliquées). L'IA, le recadrage et la
+sélection de temps s'appliquent comme pour un GIF.
+
+Mesuré le 30 septembre 2026 sur trois clips passés par le vrai pipeline de Luma
+(décodage, préparation 640, quantification RGB565 de l'écran) :
+
+- qualité d'image : environ 38 dB en MP4 contre 30 à 32 dB pour le GIF gifski,
+  le plafond de l'écran étant autour de 41,5 à 42 dB ; fichier 5 à 6 fois plus léger ;
+- timing : un GIF « 60 FPS » ne peut stocker que des délais de 20 ms et se joue
+  donc à 50 FPS, 20 % plus lentement que la source ; le MP4 garde le timing
+  exact ;
+- `yuv444p` ne gagne qu'environ 0,5 dB, et Chrome ne lit pas le H.264 4:4:4
+  (l'aperçu KGO serait cassé) : `yuv420p` est retenu.
+
+Luma refuse les vidéos de plus de 120 s ; KGO bloque ces clips avant de lancer
+l'IA. Le rendu réel sur le Kraken (tenue des 60 FPS en streaming) n'a pas
+encore été vérifié sur le matériel.
 
 ## Options avancees
 
@@ -75,7 +103,7 @@ le bouton `Source` donne accès à la timeline et au volume. Le GIF lui-même
 reste muet, comme tout GIF exporté.
 
 Quand Luma est lance, le bouton `Ajouter a Luma` importe directement un GIF
-termine dans sa bibliotheque Medias. Le bouton attend la copie, la miniature et
+ou un MP4 termine dans sa bibliotheque Medias. Le bouton attend la copie, la miniature et
 la preparation Kraken avant de confirmer l'ajout. L'echange reste strictement
 local entre KGO et `127.0.0.1:43129`.
 

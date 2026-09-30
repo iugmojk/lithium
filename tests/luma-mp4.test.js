@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const encoder = require('../src/encoder');
+
+const bundledFfmpeg = path.resolve(__dirname, '../tools/ffmpeg/ffmpeg.exe');
+const bundledFfprobe = path.resolve(__dirname, '../tools/ffmpeg/ffprobe.exe');
+const hasBundledFfmpeg = fsSync.existsSync(bundledFfmpeg) && fsSync.existsSync(bundledFfprobe);
+
+test('output format defaults to GIF unless Luma MP4 is explicitly requested', () => {
+  assert.equal(encoder.normalizeOutputFormat('luma-mp4'), 'luma-mp4');
+  assert.equal(encoder.normalizeOutputFormat('mp4'), 'gif');
+  assert.equal(encoder.normalizeOutputFormat(undefined), 'gif');
+});
+
+test('Luma MP4 never duplicates frames above the source and caps at the Kraken worker 60 FPS', () => {
+  assert.equal(encoder.getLumaMp4Fps({ maxFps: 60 }, 30), 30);
+  assert.equal(encoder.getLumaMp4Fps({ maxFps: 60 }, 120), 60);
+  assert.equal(encoder.getLumaMp4Fps({ maxFps: 50 }, 60), 50);
+  assert.equal(encoder.getLumaMp4Fps({}, null), 60);
+  assert.equal(encoder.getLumaMp4Fps({ maxFps: 60 }, 29.97), 29.97);
+});
+
+test('Luma MP4 arguments encode silent high-quality H.264 without a size target', () => {
+  const args = encoder.buildLumaMp4Args({
+    inputArgs: ['-ss', '2'],
+    inputPath: 'in.mp4',
+    videoFilter: 'fps=60,scale=640:640',
+    outputPath: 'out.mp4'
+  });
+  const after = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(after('-c:v'), 'libx264');
+  assert.equal(after('-crf'), '12');
+  assert.equal(after('-pix_fmt'), 'yuv420p');
+  assert.equal(after('-vf'), 'fps=60,scale=640:640');
+  assert.ok(args.includes('-an'));
+  assert.ok(args.indexOf('-ss') < args.indexOf('-i'));
+  assert.equal(args.at(-1), 'out.mp4');
+});
+
+test('Luma MP4 output names state FPS and AI enhancement', () => {
+  assert.equal(
+    encoder.buildLumaMp4OutputName('C:/x/clip.mp4', { outputBaseName: 'qual.zz' }, { fps: 60, enhancement: 'anime-ai', aiModel: 'realesrgan' }),
+    'qual.zz-luma-60fps-ia-anime-h264.mp4'
+  );
+  assert.equal(
+    encoder.buildLumaMp4OutputName('C:/x/clip.mp4', {}, { fps: 29.97, enhancement: 'off' }),
+    'clip-luma-30fps-h264.mp4'
+  );
+});
+
+test('Luma MP4 encodes a real 640x640 H.264 clip at exact source timing', { skip: !hasBundledFfmpeg }, async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kgo-luma-mp4-'));
+  try {
+    const input = path.join(dir, 'source.mp4');
+    execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=1', '-c:v', 'libx264', input], { windowsHide: true });
+    const events = [];
+
+    const result = await encoder.optimizeGif(input, dir, {
+      outputFormat: 'luma-mp4',
+      maxFps: 60,
+      enhancement: 'off',
+      outputBaseName: 'sample',
+      onProgress: (event) => events.push(event)
+    });
+
+    assert.equal(result.format, 'mp4');
+    assert.equal(result.outputName, 'sample-luma-30fps-h264.mp4');
+    assert.equal(result.selected.engine, 'x264');
+    const probe = JSON.parse(execFileSync(bundledFfprobe, ['-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries', 'stream=codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames', '-of', 'json', result.outputPath], { windowsHide: true }));
+    const stream = probe.streams[0];
+    assert.deepEqual(
+      [stream.codec_name, stream.width, stream.height, stream.pix_fmt, stream.avg_frame_rate, stream.nb_read_frames],
+      ['h264', 640, 640, 'yuv420p', '30/1', '30']
+    );
+    assert.equal(events.at(-1).stage, 'complete');
+    assert.ok(!(await fs.readdir(path.join(dir, 'output'))).some((name) => name.endsWith('.gif')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Luma MP4 refuses clips longer than Luma accepts before any work', { skip: !hasBundledFfmpeg }, async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kgo-luma-long-'));
+  try {
+    const input = path.join(dir, 'long.mp4');
+    execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=size=64x64:rate=1:duration=${encoder.LUMA_MP4_MAX_SECONDS + 5}`, '-c:v', 'libx264', input], { windowsHide: true });
+
+    await assert.rejects(
+      encoder.optimizeGif(input, dir, { outputFormat: 'luma-mp4', enhancement: 'anime-ai' }),
+      /trop long pour Luma/
+    );
+    await assert.rejects(fs.access(path.join(dir, 'enhancement')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

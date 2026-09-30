@@ -130,6 +130,11 @@
                   <span>60 MiB · 50 FPS</span>
                   <small>Sans IA d’upscale</small>
                 </button>
+                <button type="button" class="profile-button" data-preset="lumaMp4" aria-pressed="false">
+                  <strong>Luma MP4</strong>
+                  <span>H.264 · 60 FPS</span>
+                  <small>IA d’upscale · sans limite de taille</small>
+                </button>
                 <button type="button" class="profile-button" data-preset="luma100" aria-pressed="false">
                   <strong>Luma 100</strong>
                   <span>100 MiB · 60 FPS</span>
@@ -224,6 +229,20 @@
                   <label>
                     <input type="radio" name="priority" value="strict">
                     <span>Strict</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Format</legend>
+                <div class="segmented">
+                  <label>
+                    <input type="radio" name="outputFormat" value="gif" checked>
+                    <span>GIF</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="outputFormat" value="luma-mp4">
+                    <span>MP4 pour Luma</span>
                   </label>
                 </div>
               </fieldset>
@@ -373,6 +392,7 @@
               <div class="screen-ring">
                 <video id="videoPreview" loop playsinline hidden></video>
                 <img id="gifPreview" alt="Apercu du GIF genere" hidden>
+                <video id="mp4Preview" loop muted playsinline hidden></video>
                 <div class="screen-placeholder" id="screenPlaceholder">
                   <span>640</span>
                 </div>

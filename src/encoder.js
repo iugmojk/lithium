@@ -8,6 +8,16 @@ const ONE_MIB = 1024 * 1024;
 const DEFAULT_SIZE = 640;
 const CONFIG_PATH = path.resolve(__dirname, "..", "config.json");
 const FFMPEG_TOLERANT_ARGS = ["-max_error_rate", "1", "-err_detect", "ignore_err"];
+// Sortie MP4 pour Luma : Luma decode la video une seule fois vers son cache
+// Q565, la taille du fichier n'a donc aucune importance. Mesure sur deux clips
+// KGO a travers le pipeline Luma : CRF 12 reste a ~3 dB du plafond RGB565 de
+// l'ecran, contre ~10 dB de perte pour un GIF gifski.
+const LUMA_MP4_CRF = 12;
+// 4:4:4 ne gagne que ~0,5 dB face a une reference RVB complete, et Chrome ne
+// lit pas le H.264 4:4:4 : l'apercu <video> de KGO serait casse.
+const LUMA_MP4_PIX_FMT = "yuv420p";
+// Limite d'import de Luma (media_frames.VIDEO_MAX_SECONDS).
+const LUMA_MP4_MAX_SECONDS = 120;
 const executableCache = new Map();
 let toolConfigCache = null;
 
@@ -340,6 +350,10 @@ function uniqueNumbers(values) {
 function normalizeTargetMiB(value) {
   const targetMiB = Number(value);
   return [32, 60, 100, 200, 250, 300].includes(targetMiB) ? targetMiB : 60;
+}
+
+function normalizeOutputFormat(value) {
+  return value === "luma-mp4" ? "luma-mp4" : "gif";
 }
 
 function normalizeEnhancement(value) {
@@ -1146,8 +1160,182 @@ function shouldReplaceSuccess(current, next, targetBytes) {
   return nextScore > currentScore + 0.002;
 }
 
+function getLumaMp4Fps(options, sourceFps) {
+  // Jamais au-dessus de la source : dupliquer des images alourdirait le cache
+  // Luma sans rien montrer de plus. 60 FPS est le plafond du worker Kraken.
+  const maxFps = Math.max(10, Math.min(Number(options.maxFps || 60), 60));
+  return Number(Math.max(10, Math.min(maxFps, sourceFps || maxFps)).toFixed(3));
+}
+
+function buildLumaMp4Args({ inputArgs = [], inputPath, videoFilter, outputPath }) {
+  return [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    "-nostats",
+    "-progress",
+    "pipe:1",
+    "-y",
+    ...inputArgs,
+    ...FFMPEG_TOLERANT_ARGS,
+    "-i",
+    inputPath,
+    "-vf",
+    videoFilter,
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "slow",
+    "-crf",
+    String(LUMA_MP4_CRF),
+    "-pix_fmt",
+    LUMA_MP4_PIX_FMT,
+    "-movflags",
+    "+faststart",
+    outputPath
+  ];
+}
+
+function buildLumaMp4OutputName(inputPath, options, selected) {
+  const base = sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken");
+  const enhancementPart = selected.enhancement === "anime-ai"
+    ? `${selected.aiModel === "apisr" ? "apisr" : "ia-anime"}-`
+    : selected.enhancement === "clean"
+      ? "nettoye-"
+      : "";
+  return `${base}-luma-${Math.round(selected.fps)}fps-${enhancementPart}h264.mp4`;
+}
+
+async function encodeLumaMp4(inputPath, jobDir, options = {}) {
+  const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+  const tools = await getToolStatus();
+  if (!tools.ffmpeg) {
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+  }
+
+  const enhancement = normalizeEnhancement(options.enhancement);
+  const outputDir = path.join(jobDir, "output");
+  await fs.mkdir(outputDir, { recursive: true });
+  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la video" });
+
+  const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
+  const durationSeconds = getEffectiveDuration(sourceDurationSeconds, options);
+  // Refuser avant l'IA, qui peut prendre plusieurs minutes.
+  if (durationSeconds !== null && durationSeconds > LUMA_MP4_MAX_SECONDS + 0.05) {
+    throw new Error(
+      `Clip trop long pour Luma : ${Math.round(durationSeconds)} s (limite ${LUMA_MP4_MAX_SECONDS} s). ` +
+      "Reduis la selection de temps."
+    );
+  }
+
+  let workingInputPath = inputPath;
+  let workingOptions = { ...options, maxFps: options.maxFps || 60, enhancement };
+  if (enhancement === "anime-ai") {
+    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
+    workingInputPath = prepared.inputPath;
+    workingOptions = prepared.options;
+  }
+
+  const fps = getLumaMp4Fps(workingOptions, await getSourceFps(tools.ffprobePath, workingInputPath));
+  const progressStart = enhancement === "anime-ai" ? 34 : 8;
+  onProgress({
+    stage: "x264",
+    progress: progressStart,
+    currentAttempt: 1,
+    totalAttempts: 1,
+    durationSeconds,
+    message: `Encodage H.264 pour Luma a ${Math.round(fps)} FPS`
+  });
+
+  const selectedBase = {
+    enhancement,
+    aiModel: enhancement === "anime-ai" ? aiWorker.normalizeAiModel(options.aiModel) : null,
+    fps
+  };
+  const outputName = buildLumaMp4OutputName(inputPath, options, selectedBase);
+  const outputPath = path.join(outputDir, outputName);
+  const startedAt = Date.now();
+  let lastPercent = -1;
+  await runTool(tools.ffmpegPath, buildLumaMp4Args({
+    inputArgs: getFfmpegInputArgs(workingOptions),
+    inputPath: workingInputPath,
+    videoFilter: buildVideoFilter({
+      fps,
+      size: DEFAULT_SIZE,
+      fitMode: workingOptions.fitMode === "contain" ? "contain" : "cover",
+      crop: getCropOptions(workingOptions),
+      enhancement: workingOptions.enhancement
+    }),
+    outputPath
+  }), {
+    onStdout: (text) => {
+      const matches = [...String(text).matchAll(/out_time_us=(d+)/g)];
+      if (!matches.length || !durationSeconds) return;
+      const seconds = Number(matches[matches.length - 1][1]) / 1e6;
+      const percent = Math.min(100, Math.floor((seconds / durationSeconds) * 100));
+      if (percent < lastPercent + 5) return;
+      lastPercent = percent;
+      onProgress({
+        stage: "x264",
+        progress: Math.min(97, progressStart + Math.round(percent * (97 - progressStart) / 100)),
+        currentAttempt: 1,
+        totalAttempts: 1,
+        message: `Encodage H.264 pour Luma : ${percent} %`
+      });
+    }
+  });
+
+  if (!(await hasUsableFile(outputPath))) {
+    throw new Error("L'encodage MP4 n'a produit aucun fichier exploitable.");
+  }
+  const bytes = await fileSizeBytes(outputPath);
+  const selected = {
+    ...selectedBase,
+    index: 1,
+    engine: "x264",
+    format: "mp4",
+    refined: false,
+    reason: null,
+    bytes,
+    mib: Number((bytes / ONE_MIB).toFixed(2)),
+    targetMiB: null,
+    ok: true,
+    elapsedSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(1)),
+    crf: LUMA_MP4_CRF,
+    pixFmt: LUMA_MP4_PIX_FMT,
+    size: DEFAULT_SIZE,
+    colors: null,
+    quality: null,
+    dither: null
+  };
+  const attempts = [selected];
+  onProgress({
+    stage: "complete",
+    progress: 100,
+    attempts,
+    selected,
+    message: "MP4 pour Luma pret"
+  });
+
+  return {
+    ok: true,
+    format: "mp4",
+    outputPath,
+    outputName,
+    durationSeconds,
+    selected,
+    attempts,
+    targetBytes: null,
+    targetMiB: null,
+    tools
+  };
+}
+
 async function optimizeGif(inputPath, jobDir, options = {}) {
-  const result = await optimizeGifInternal(inputPath, jobDir, options);
+  const result = normalizeOutputFormat(options.outputFormat) === "luma-mp4"
+    ? await encodeLumaMp4(inputPath, jobDir, options)
+    : await optimizeGifInternal(inputPath, jobDir, options);
   if (normalizeEnhancement(options.enhancement) === "anime-ai") {
     // Only remove this conversion's intermediate after a usable final exists.
     if (await hasUsableFile(result.outputPath)) {
@@ -1408,6 +1596,11 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 }
 
 module.exports = {
+  LUMA_MP4_MAX_SECONDS,
+  buildLumaMp4Args,
+  buildLumaMp4OutputName,
+  getLumaMp4Fps,
+  normalizeOutputFormat,
   probeVideo,
   buildNativeAnimeFilter,
   buildVideoFilter,

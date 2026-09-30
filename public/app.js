@@ -19,6 +19,7 @@ const progressMessage = document.querySelector("#progressMessage");
 const progressSteps = document.querySelectorAll("#progressSteps li");
 const videoPreview = document.querySelector("#videoPreview");
 const gifPreview = document.querySelector("#gifPreview");
+const mp4Preview = document.querySelector("#mp4Preview");
 const screenPlaceholder = document.querySelector("#screenPlaceholder");
 const previewSwitch = document.querySelector("#previewSwitch");
 const previewButtons = document.querySelectorAll("[data-preview-mode]");
@@ -103,7 +104,7 @@ const optimizeMoreButton = document.querySelector("#optimizeMoreButton");
 const addToLumaButton = document.querySelector("#addToLumaButton");
 const presetButtons = document.querySelectorAll("[data-preset]");
 
-const APP_VERSION = "2026-09-13-apisr-cuda";
+const APP_VERSION = "2026-09-30-luma-mp4";
 const QUEUE_STORAGE_KEY = "kraken-queue-v2";
 const QUEUE_SEQUENCE_KEY = "kraken-queue-sequence-v1";
 const AUDIO_STORAGE_KEY = "kraken-audio-v1";
@@ -489,6 +490,7 @@ function getDefaultItemSettings() {
     maxFps: "50",
     enhancement: "off",
     aiModel: "realesrgan",
+    outputFormat: "gif",
     exportLabel: ""
   };
 }
@@ -524,6 +526,7 @@ function getCurrentEditorSettings() {
     maxFps: maxFps.value,
     enhancement: getCheckedValue("enhancement", isLumaProfile(activeProfileName) ? "anime-ai" : "off"),
     aiModel: aiModelSelect.value,
+    outputFormat: getCheckedValue("outputFormat", "gif") === "luma-mp4" ? "luma-mp4" : "gif",
     exportLabel: exportLabelInput?.value || ""
   };
 }
@@ -539,6 +542,18 @@ function setCheckboxValue(name, checked) {
 }
 
 const PRESETS = {
+  lumaMp4: {
+    // Luma decode la video une seule fois vers son cache : ni cible de taille
+    // ni palette, et le timing 60 FPS reste exact (un GIF est arrondi a 50).
+    outputFormat: "luma-mp4",
+    targetMiB: "100",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "anime-ai",
+    allowScaleDown: false
+  },
   nzxt32: {
     targetMiB: "32",
     priority: "quality",
@@ -628,6 +643,7 @@ function applyPreset(name) {
   setRadioValue("fitMode", preset.fitMode);
   setRadioValue("engine", preset.engine);
   setRadioValue("enhancement", preset.enhancement);
+  setRadioValue("outputFormat", preset.outputFormat || "gif");
   setCheckboxValue("allowScaleDown", false);
   maxFps.value = preset.maxFps;
   updateFpsOutput();
@@ -637,6 +653,17 @@ function applyPreset(name) {
   if (advancedSettings) advancedSettings.open = false;
   saveActiveItemSettings();
   updateButtonState();
+}
+
+// Limite d'import de Luma pour une video (media_frames.VIDEO_MAX_SECONDS).
+const LUMA_MP4_MAX_SECONDS = 120;
+
+function isMp4Url(url) {
+  return /\.mp4(?:[?#]|$)/i.test(String(url || ""));
+}
+
+function outputLabel(item) {
+  return isMp4Url(item?.outputName || item?.downloadUrl) ? "MP4" : "GIF";
 }
 
 function getMaxFpsValue() {
@@ -668,6 +695,7 @@ function applyEditorSettings(settings) {
   setRadioValue("fitMode", next.fitMode === "contain" ? "contain" : "cover");
   setRadioValue("enhancement", next.enhancement || "off");
   aiModelSelect.value = next.aiModel === "apisr" ? "apisr" : "realesrgan";
+  setRadioValue("outputFormat", next.outputFormat === "luma-mp4" ? "luma-mp4" : "gif");
   updateEnhancementUi();
   updateCropPreview();
 }
@@ -882,8 +910,11 @@ function setPreviewMode(mode) {
   }
 
   if (nextMode === "gif") {
+    const finalIsVideo = isMp4Url(currentGifUrl);
     videoPreview.hidden = true;
-    gifPreview.hidden = false;
+    gifPreview.hidden = finalIsVideo;
+    mp4Preview.hidden = !finalIsVideo;
+    if (finalIsVideo) mp4Preview.play().catch(() => {});
     screenPlaceholder.hidden = true;
     videoPreview.pause();
     setPreviewSourceLabel(currentGifLabel || currentVideoLabel);
@@ -893,6 +924,8 @@ function setPreviewMode(mode) {
   }
 
   gifPreview.hidden = true;
+  mp4Preview.hidden = true;
+  mp4Preview.pause();
   setPreviewSourceLabel(currentVideoLabel);
   if (videoPreview.src) {
     videoPreview.hidden = false;
@@ -940,8 +973,15 @@ function showFinalGif(url, label = "", historyItem = null) {
   currentGifLabel = label || currentVideoLabel;
   currentHistoryPreview = historyItem;
   document.documentElement.classList.toggle("history-preview-active", Boolean(historyItem));
-  gifPreview.src = `${url}${url.includes("?") ? "&" : "?"}preview=${Date.now()}`;
-  gifPreview.alt = `Apercu de ${currentGifLabel || "GIF"}`;
+  const previewSrc = `${url}${url.includes("?") ? "&" : "?"}preview=${Date.now()}`;
+  if (isMp4Url(url)) {
+    gifPreview.removeAttribute("src");
+    mp4Preview.src = previewSrc;
+  } else {
+    mp4Preview.removeAttribute("src");
+    gifPreview.src = previewSrc;
+    gifPreview.alt = `Apercu de ${currentGifLabel || "GIF"}`;
+  }
   setPreviewMode("gif");
 }
 
@@ -952,6 +992,8 @@ function clearFinalGif() {
   document.documentElement.classList.remove("history-preview-active");
   setHistoryPreviewActive(null);
   gifPreview.removeAttribute("src");
+  mp4Preview.removeAttribute("src");
+  mp4Preview.load();
   setPreviewMode("source");
 }
 
@@ -1391,7 +1433,7 @@ function updateButtonState() {
   if (optimizeMoreButton) {
     const activeItem = getActiveItem();
     optimizeMoreButton.disabled = isBusy || !toolsReady || !activeItem || !activeItem.downloadUrl ||
-      itemMissingAi(activeItem);
+      isMp4Url(activeItem.downloadUrl) || itemMissingAi(activeItem);
   }
   if (!isBusy && missingAnimeAi && toolsReady) {
     runState.textContent = "Ce profil Luma demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
@@ -1420,6 +1462,18 @@ function updateEstimate() {
   }
 
   const frames = Math.round(duration * fps);
+  if (getCheckedValue("outputFormat", "gif") === "luma-mp4") {
+    const tooLong = duration > LUMA_MP4_MAX_SECONDS;
+    estimateBadge.className = tooLong ? "hard" : "good";
+    estimateBadge.textContent = tooLong ? "Trop long" : "Confortable";
+    const aiNote = enhancement === "anime-ai"
+      ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
+      : "";
+    estimatePanel.textContent = tooLong
+      ? `${formatSeconds(duration)} : Luma refuse les videos de plus de ${LUMA_MP4_MAX_SECONDS} s. Reduis la selection de temps.`
+      : `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
+    return;
+  }
   const pixelLoad = frames * 640 * 640;
   const density = pixelLoad / Math.max(targetMiB, 1);
   const level = density > 11_000_000 ? "hard" : density > 7_000_000 ? "warn" : "good";
@@ -1789,7 +1843,7 @@ function applyLumaButtonState(button, jobId) {
   button.disabled = state.status === "pending" || state.status === "success";
   button.classList.toggle("success", state.status === "success");
   button.classList.toggle("error", state.status === "error");
-  button.title = state.message || "Ajouter ce GIF aux médias Luma";
+  button.title = state.message || "Ajouter aux médias Luma";
 }
 
 function refreshLumaButtons(jobId) {
@@ -1865,6 +1919,7 @@ function loadVideoSource(source, label = "Aucune source") {
     videoPreview.load();
     videoPreview.hidden = true;
     gifPreview.hidden = true;
+    mp4Preview.hidden = true;
     screenPlaceholder.hidden = false;
     updatePreviewControlState();
     if (palettePanel) palettePanel.hidden = true;
@@ -2311,7 +2366,7 @@ function renderQueue() {
 
     const thumb = document.createElement("div");
     thumb.className = "queue-thumb";
-    thumb.textContent = item.downloadUrl ? "GIF" : item.sourceType === "tiktok" ? "TT" : "MP4";
+    thumb.textContent = item.downloadUrl ? outputLabel(item) : item.sourceType === "tiktok" ? "TT" : "MP4";
 
     const text = document.createElement("div");
     text.className = "queue-main";
@@ -2398,7 +2453,7 @@ function renderQueue() {
 
     const badge = item.downloadUrl ? document.createElement("a") : document.createElement("span");
     badge.className = "queue-badge";
-    badge.textContent = item.downloadUrl ? "GIF" : labelForStatus(item.status);
+    badge.textContent = item.downloadUrl ? outputLabel(item) : labelForStatus(item.status);
     if (item.downloadUrl) {
       badge.href = item.downloadUrl;
       badge.download = "";
@@ -2670,7 +2725,7 @@ aiModelSelect.addEventListener("change", () => {
   updateButtonState();
 });
 
-for (const input of form.querySelectorAll('input[name="targetMiB"], input[name="priority"], input[name="engine"], input[name="fitMode"], input[name="enhancement"], input[name="allowScaleDown"]')) {
+for (const input of form.querySelectorAll('input[name="targetMiB"], input[name="priority"], input[name="engine"], input[name="fitMode"], input[name="enhancement"], input[name="allowScaleDown"], input[name="outputFormat"]')) {
   input.addEventListener("change", () => {
     clearActiveProfile();
     updateEnhancementUi();
@@ -2958,10 +3013,11 @@ function renderJob(job) {
   renderAttempts(job.attempts);
 
   if (job.status === "complete" && job.downloadUrl) {
-    resultTitle.textContent = job.ok ? "GIF pret" : "Meilleur essai disponible";
     const selected = job.selected || {};
-    const engine = selected.engine === "gifski" ? "gifski" : "FFmpeg";
-    const quality = selected.quality ? ` - qualite ${selected.quality}` : "";
+    const isMp4 = selected.format === "mp4";
+    resultTitle.textContent = isMp4 ? "MP4 pour Luma pret" : job.ok ? "GIF pret" : "Meilleur essai disponible";
+    const engine = isMp4 ? "H.264" : selected.engine === "gifski" ? "gifski" : "FFmpeg";
+    const quality = isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualite ${selected.quality}` : "";
     const enhancement = selected.enhancement === "anime-ai"
       ? (selected.aiModel === "apisr" ? " - APISR ×2" : " - Real-ESRGAN")
       : selected.enhancement === "clean"
