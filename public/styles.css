@@ -1167,10 +1167,6 @@ legend,
   font-weight: 950;
 }
 
-.range-field output.experimental {
-  color: var(--amber);
-}
-
 .range-field.disabled {
   opacity: 0.55;
 }

@@ -15,8 +15,8 @@ Les boutons de profil donnent directement les modes de sortie courants :
 
 - `Luma MP4`: vidéo H.264 640 x 640 pour Luma, FPS de la source jusqu'à 60,
   IA d'upscale Real-ESRGAN, sans cible de taille (voir plus bas) ;
-- `NZXT CAM 32`: cible 32 MiB, 50 FPS maximum, sans IA d'upscale ;
-- `NZXT CAM 60`: cible 60 MiB, 50 FPS maximum, sans IA d'upscale ;
+- `NZXT CAM 32`: cible 32 MiB, 60 FPS maximum, sans IA d'upscale ;
+- `NZXT CAM 60`: cible 60 MiB, 60 FPS maximum, sans IA d'upscale ;
 - `Luma 100`, `Luma 200`, `Luma 250` et `Luma 300`: cible correspondante,
   60 FPS maximum, IA d'upscale Real-ESRGAN et priorité qualité.
 
@@ -59,7 +59,7 @@ encore été vérifié sur le matériel.
 - Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
 - Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
 - Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB).
-- 60 FPS experimental: le slider peut monter a 60 FPS. 50 FPS reste le choix stable pour le GIF, mais 60 FPS peut etre tente si tu veux coller au 60 Hz de l'ecran.
+- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 10, 20 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
 
 ## Lancer l'application
 
@@ -86,7 +86,10 @@ double-clic sur son nom) pour lui donner un nom personnalisé. Clique une ligne
 pour prévisualiser cette source et régler son extrait/cadrage ; le bouton `▶`
 convertit une seule entrée et `Convertir la file` traite les entrées en attente
 dans l'ordre. `Même mode pour tous` copie les réglages de l'entrée active sur
-toute la file. Une file en cours peut être mise en pause après l'élément
+toute la file, sauf l'extrait (début/fin), propre à chaque vidéo. Une nouvelle
+entrée reprend de même le mode courant mais part de la vidéo entière, et un
+extrait qui dépasse la durée de sa vidéo est ramené à la vidéo entière au
+chargement. Une file en cours peut être mise en pause après l'élément
 actuel, puis reprise ; une erreur est relancée automatiquement jusqu'à trois
 tentatives au total.
 
@@ -94,6 +97,12 @@ La file du navigateur est conservée localement (métadonnées dans le stockage
 local, fichiers MP4 dans IndexedDB) afin de retrouver les entrées après une
 réouverture de KGO. Les conversions créées côté serveur gardent en plus leur
 numéro, leur position et leur lot horodaté dans `jobs/<id>/job.json`.
+
+Une entrée convertie reste dans la file pendant la session (bouton `↻` pour la
+reconvertir), puis en est retirée à la réouverture suivante de KGO : la file ne
+garde que ce qui reste à faire, et le GIF terminé se retrouve dans l'historique.
+Les entrées en attente, en erreur ou dont le fichier est à resélectionner sont
+conservées.
 
 L'historique regroupe les conversions d'un même lancement sous une `File du
 date et heure précise`. Clique le groupe pour dérouler ses GIFs et retrouver

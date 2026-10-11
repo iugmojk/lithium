@@ -826,7 +826,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
   await fs.mkdir(outputFramesDir, { recursive: true });
 
   const sourceFps = await getSourceFps(tools.ffprobePath, inputPath);
-  const maxFps = Math.max(10, Math.min(Number(options.maxFps || 50), 60));
+  const maxFps = Math.max(10, Math.min(Number(options.maxFps || 60), 60));
   const processingFps = Math.max(10, Math.min(maxFps, sourceFps || maxFps));
   const roundedFps = Number(processingFps.toFixed(3));
   const framePattern = path.join(inputFramesDir, "frame-%08d.png");

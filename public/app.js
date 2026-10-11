@@ -421,7 +421,11 @@ async function restoreQueue() {
   if (!stored || !Array.isArray(stored.items)) return;
 
   const restoredItems = stored.items.map(restoreQueueItem).filter(Boolean);
-  queue = restoredItems;
+  // Finished conversions stay visible for the session that produced them, then
+  // live only in the history: a reopened KGO starts with what is left to do.
+  const finishedItems = restoredItems.filter((item) => item.status === "done");
+  queue = restoredItems.filter((item) => item.status !== "done");
+  await Promise.all(finishedItems.map((item) => removeQueueFile(item.id)));
   const highestNumber = Math.max(0, ...queue.map((item) => Number(item.queueNumber) || 0));
   queueSequence = Math.max(queueSequence, highestNumber + 1);
   try {
@@ -487,7 +491,7 @@ function getDefaultItemSettings() {
     cropX: "0",
     cropY: "0",
     fitMode: "cover",
-    maxFps: "50",
+    maxFps: "60",
     enhancement: "off",
     aiModel: "realesrgan",
     outputFormat: "gif",
@@ -531,6 +535,12 @@ function getCurrentEditorSettings() {
   };
 }
 
+// Settings another source may inherit (new entries, "Même mode pour tous"): the
+// extract belongs to one clip's length, so it never carries over to another one.
+function getInheritableEditorSettings() {
+  return { ...getCurrentEditorSettings(), startTime: "", endTime: "" };
+}
+
 function setRadioValue(name, value) {
   const input = form.querySelector(`input[name="${name}"][value="${value}"]`);
   if (input) input.checked = true;
@@ -544,7 +554,7 @@ function setCheckboxValue(name, checked) {
 const PRESETS = {
   lumaMp4: {
     // Luma decode la video une seule fois vers son cache : ni cible de taille
-    // ni palette, et le timing 60 FPS reste exact (un GIF est arrondi a 50).
+    // ni palette, et le timing de la source reste exact.
     outputFormat: "luma-mp4",
     targetMiB: "100",
     priority: "quality",
@@ -559,7 +569,7 @@ const PRESETS = {
     priority: "quality",
     fitMode: "cover",
     engine: "auto",
-    maxFps: "50",
+    maxFps: "60",
     enhancement: "off",
     allowScaleDown: false
   },
@@ -568,7 +578,7 @@ const PRESETS = {
     priority: "quality",
     fitMode: "cover",
     engine: "auto",
-    maxFps: "50",
+    maxFps: "60",
     enhancement: "off",
     allowScaleDown: false
   },
@@ -667,13 +677,11 @@ function outputLabel(item) {
 }
 
 function getMaxFpsValue() {
-  return Math.max(10, Math.min(Number(maxFps.value || 50), 60));
+  return Math.max(10, Math.min(Number(maxFps.value || 60), 60));
 }
 
 function updateFpsOutput() {
-  const fps = getMaxFpsValue();
-  fpsOutput.textContent = fps >= 60 ? "60 exp" : String(fps);
-  fpsOutput.classList.toggle("experimental", fps >= 60);
+  fpsOutput.textContent = String(getMaxFpsValue());
 }
 
 function applyEditorSettings(settings) {
@@ -690,7 +698,7 @@ function applyEditorSettings(settings) {
   cropX.value = next.cropX || "0";
   cropY.value = next.cropY || "0";
   if (exportLabelInput) exportLabelInput.value = next.exportLabel || "";
-  maxFps.value = next.maxFps || "50";
+  maxFps.value = next.maxFps || "60";
   updateFpsOutput();
   setRadioValue("fitMode", next.fitMode === "contain" ? "contain" : "cover");
   setRadioValue("enhancement", next.enhancement || "off");
@@ -1299,6 +1307,22 @@ function updateTimelineVisuals() {
   timelineScrubber.value = String(current);
   timelineCurrentLabel.textContent = formatTimelineTime(current);
   timelineDurationLabel.textContent = formatSeconds(bounds.end - bounds.start);
+}
+
+// An extract saved for a longer clip exceeds the inputs' max once this video's
+// length is known, and would block the form submit: fall back to the full clip.
+function clampExtractToDuration() {
+  if (!currentDuration || currentHistoryPreview) return false;
+  let changed = false;
+  if (endTimeInput.value !== "" && Number(endTimeInput.value) > currentDuration) {
+    endTimeInput.value = "";
+    changed = true;
+  }
+  if (startTimeInput.value !== "" && Number(startTimeInput.value) > Math.max(0, currentDuration - 0.1)) {
+    startTimeInput.value = "";
+    changed = true;
+  }
+  return changed;
 }
 
 function syncTimelineFromInputs() {
@@ -1943,6 +1967,7 @@ function loadVideoSource(source, label = "Aucune source") {
   videoPreview.onloadedmetadata = () => {
     currentDuration = Number.isFinite(videoPreview.duration) ? videoPreview.duration : null;
     endTimeInput.placeholder = currentDuration ? formatSeconds(currentDuration) : "auto";
+    if (clampExtractToDuration()) saveActiveItemSettings();
     syncTimelineFromInputs();
     seekPreview(getSelectionBounds().start);
     updatePlaybackButton();
@@ -2018,7 +2043,7 @@ function addFiles(files) {
   const videos = Array.from(files || []).filter((file) => {
     return file.type.startsWith("video/") || /\.mp4$/i.test(file.name);
   });
-  const settings = getCurrentEditorSettings();
+  const settings = getInheritableEditorSettings();
 
   const nextItems = videos.map((file) => ({
     id: makeId(),
@@ -2139,7 +2164,7 @@ async function loadKuroInbox() {
         downloadUrl: null,
         selected: null,
         error: null,
-        settings: { ...getCurrentEditorSettings() }
+        settings: getInheritableEditorSettings()
       };
       queue.push(item);
       persistQueueState();
@@ -2178,7 +2203,7 @@ function addTikTokUrl() {
     downloadUrl: null,
     selected: null,
     error: null,
-    settings: { ...getCurrentEditorSettings() }
+    settings: getInheritableEditorSettings()
   };
 
   queue.push(item);
@@ -3055,9 +3080,15 @@ function buildJobFormData(file, item, batch = null, position = 1, total = 1) {
 function applyCurrentModeToQueue() {
   if (isBusy) return;
   saveActiveItemSettings();
-  const settings = getCurrentEditorSettings();
+  const settings = getInheritableEditorSettings();
   const applicableItems = queue.filter((item) => item.status !== "loading" && item.status !== "source-error");
-  for (const item of applicableItems) item.settings = { ...settings };
+  for (const item of applicableItems) {
+    item.settings = {
+      ...settings,
+      startTime: item.settings?.startTime || "",
+      endTime: item.settings?.endTime || ""
+    };
+  }
   persistQueueState();
   renderQueue();
   updateEstimate();
@@ -3194,7 +3225,7 @@ async function optimizeActiveItemMore() {
   clearActiveProfile();
   const selected = item.selected || {};
   const currentTarget = String(selected.targetMiB || new FormData(form).get("targetMiB") || 60);
-  const currentFps = Number(maxFps.value || 50);
+  const currentFps = Number(maxFps.value || 60);
   const selectedFps = Number(selected.fps || 0);
   const nextFps = Math.min(60, Math.max(currentFps, selectedFps + 5));
 
@@ -3216,6 +3247,13 @@ async function optimizeActiveItemMore() {
   clearFinalGif();
   await runQueueItems([item], "Optimisation plus...");
 }
+
+// "Générer le GIF" goes through native validation: a field hidden in the closed
+// advanced settings would block it without any visible bubble, so say why.
+form.addEventListener("invalid", (event) => {
+  if (advancedSettings) advancedSettings.open = true;
+  runState.textContent = `Conversion bloquée : ${event.target.validationMessage}`;
+}, true);
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
