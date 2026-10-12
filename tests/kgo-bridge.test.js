@@ -9,7 +9,7 @@ const dataDir = path.join(os.tmpdir(), `kgo-bridge-${process.pid}`);
 process.env.KGO_DATA_DIR = dataDir;
 process.env.KGO_INBOX_FILE = path.join(dataDir, 'inbox.json');
 
-const luma = { requests: [], down: false, media: 0 };
+const luma = { requests: [], down: false, media: 0, busyAnswers: 0 };
 let lumaServer;
 let kgoServer;
 let kgoPort;
@@ -68,8 +68,15 @@ async function setUp() {
       return reply(res, 200, {
         request_id: body.request_id,
         success: true,
-        result: { profile_id: 'edit', name: body.parameters.name, applied: body.parameters.apply, active_profile: body.parameters.name }
+        result: { profile_id: 'edit', name: body.parameters.name, applied: body.parameters.apply }
       });
+    }
+    if (body.action === 'set_profile') {
+      if (luma.busyAnswers > 0) {
+        luma.busyAnswers -= 1;
+        return reply(res, 409, { request_id: body.request_id, success: false, error: { code: 'SERVICE_BUSY', message: 'Une autre transaction de profil est déjà en cours.' } });
+      }
+      return reply(res, 200, { request_id: body.request_id, success: true, result: { active_profile: 'Frieren edit' } });
     }
     return reply(res, 400, { success: false, error: { code: 'X', message: 'inconnu' } });
   });
@@ -108,14 +115,25 @@ subtests.push(['a converted result goes to Luma with its name, origin and a show
     name: 'Frieren edit',
     origin: { app: 'kgo', label: '@studio', url: 'https://www.tiktok.com/@studio/video/1', job_id: 'j1' }
   });
-  const actions = luma.requests.filter((request) => request.url === '/v1/actions').slice(-2);
+  const actions = luma.requests.filter((request) => request.url === '/v1/actions').slice(-3);
   assert.equal(actions[0].body.action, 'import_media');
   assert.equal(actions[0].body.parameters.source_path, 'C:\\out\\edit.mp4');
   assert.equal(actions[0].body.parameters.origin.app, 'kgo');
-  assert.deepEqual(actions[1].body.parameters, { media_id: 'a'.repeat(32), apply: true, name: 'Frieren edit' });
+  // Created first, then applied: a busy Luma never loses the scene.
+  assert.deepEqual(actions[1].body.parameters, { media_id: 'a'.repeat(32), apply: false, name: 'Frieren edit' });
+  assert.deepEqual(actions[2].body.parameters, { profile_id: 'edit' });
   assert.equal(outcome.scene.applied, true);
   assert.equal(bridge.describeOutcome(outcome), 'Scène « Frieren edit » créée et affichée dans Luma.');
   assert.equal(bridge.normalizeAfterConvert('everything'), 'none');
+
+  // Luma busy preparing its hardware: KGO waits instead of failing.
+  luma.busyAnswers = 2;
+  const scene = await bridge.createLumaScene('a'.repeat(32), { name: 'Frieren edit', apply: true, retryMs: 20, waitMs: 2000 });
+  assert.equal(scene.applied, true);
+  assert.equal(luma.busyAnswers, 0);
+  luma.busyAnswers = 50;
+  await assert.rejects(bridge.applyLumaProfile('edit', { retryMs: 20, waitMs: 100 }), /déjà en cours/);
+  luma.busyAnswers = 0;
 }]);
 
 subtests.push(['the Luma context of a job names it and keeps only web origins', () => {

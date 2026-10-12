@@ -110,10 +110,36 @@ async function importToLuma(sourcePath, { name = null, origin = null } = {}) {
   return runAction("import_media", parameters, LUMA_IMPORT_TIMEOUT_MS);
 }
 
-async function createLumaScene(mediaId, { name = null, apply = false } = {}) {
-  const parameters = { media_id: mediaId, apply: Boolean(apply) };
+// Luma refuse d'appliquer une scène pendant qu'il en applique une autre ou qu'il
+// prépare le matériel (au lancement, quelques secondes) : on réessaie un moment.
+const BUSY_RETRY_MS = 2000;
+const BUSY_WAIT_MS = 90 * 1000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function applyLumaProfile(profileId, { waitMs = BUSY_WAIT_MS, retryMs = BUSY_RETRY_MS } = {}) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return await runAction("set_profile", { profile_id: profileId }, 5 * 60 * 1000);
+    } catch (error) {
+      if (error.lumaCode !== "SERVICE_BUSY" || Date.now() + retryMs > deadline) throw error;
+      await sleep(retryMs);
+    }
+  }
+}
+
+async function createLumaScene(mediaId, { name = null, apply = false, waitMs, retryMs } = {}) {
+  const parameters = { media_id: mediaId, apply: false };
   if (name) parameters.name = String(name).slice(0, 80);
-  return runAction("create_scene", parameters, 5 * 60 * 1000);
+  const scene = await runAction("create_scene", parameters, 5 * 60 * 1000);
+  if (!apply) return scene;
+  // Créée d'abord, appliquée ensuite : une scène n'est jamais perdue parce que
+  // Luma était occupé à cet instant.
+  const applied = await applyLumaProfile(scene.profile_id, { waitMs, retryMs });
+  return { ...scene, ...applied, applied: true };
 }
 
 // Ajout du résultat, puis scène assortie si demandé (affichée ou non).
@@ -136,6 +162,7 @@ function describeOutcome(outcome) {
 module.exports = {
   AFTER_CONVERT,
   LUMA_PORT,
+  applyLumaProfile,
   createLumaScene,
   describeOutcome,
   getLumaStatus,
