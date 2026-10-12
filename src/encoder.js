@@ -3,6 +3,8 @@ const fs = require("fs/promises");
 const path = require("path");
 
 const aiWorker = require("./ai-worker");
+const studioTools = require("./studio");
+const videoExport = require("./video-export");
 
 const ONE_MIB = 1024 * 1024;
 const DEFAULT_SIZE = 640;
@@ -353,7 +355,7 @@ function normalizeTargetMiB(value) {
 }
 
 function normalizeOutputFormat(value) {
-  return value === "luma-mp4" ? "luma-mp4" : "gif";
+  return value === "luma-mp4" || value === "video" ? value : "gif";
 }
 
 function normalizeEnhancement(value) {
@@ -1270,7 +1272,7 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
     outputPath
   }), {
     onStdout: (text) => {
-      const matches = [...String(text).matchAll(/out_time_us=(d+)/g)];
+      const matches = [...String(text).matchAll(/out_time_us=(\d+)/g)];
       if (!matches.length || !durationSeconds) return;
       const seconds = Number(matches[matches.length - 1][1]) / 1e6;
       const percent = Math.min(100, Math.floor((seconds / durationSeconds) * 100));
@@ -1333,16 +1335,97 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
 }
 
 async function optimizeGif(inputPath, jobDir, options = {}) {
-  const result = normalizeOutputFormat(options.outputFormat) === "luma-mp4"
-    ? await encodeLumaMp4(inputPath, jobDir, options)
-    : await optimizeGifInternal(inputPath, jobDir, options);
-  if (normalizeEnhancement(options.enhancement) === "anime-ai") {
-    // Only remove this conversion's intermediate after a usable final exists.
-    if (await hasUsableFile(result.outputPath)) {
-      await fs.rm(path.join(jobDir, "enhancement"), { recursive: true, force: true }).catch(() => {});
+  const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+  const format = normalizeOutputFormat(options.outputFormat);
+  let workingPath = inputPath;
+  let workingOptions = {
+    ...options,
+    outputBaseName: options.outputBaseName || path.parse(inputPath).name
+  };
+  const studio = studioTools.normalizeStudioOptions(options);
+  if (studioTools.hasStudioWork(studio)) {
+    const tools = await getToolStatus();
+    if (!tools.ffmpeg) {
+      throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
     }
+    const sourceDuration = await getDurationSeconds(tools.ffprobePath, inputPath);
+    const prepared = await studioTools.prepareStudioSource({
+      tools,
+      runTool,
+      execFileText,
+      inputArgs: [...getFfmpegInputArgs(options), ...FFMPEG_TOLERANT_ARGS],
+      sourceFps: await getSourceFps(tools.ffprobePath, inputPath),
+      durationSeconds: getEffectiveDuration(sourceDuration, options),
+      keepAudio: format === "video" && options.videoAudio === "keep",
+      getDuration: (filePath) => getDurationSeconds(tools.ffprobePath, filePath)
+    }, inputPath, jobDir, workingOptions, onProgress);
+    workingPath = prepared.inputPath;
+    workingOptions = {
+      ...prepared.options,
+      onProgress,
+      studioApplied: true,
+      sourceHasAudio: Boolean(prepared.hasAudio)
+    };
+  }
+
+  const result = format === "luma-mp4"
+    ? await encodeLumaMp4(workingPath, jobDir, workingOptions)
+    : format === "video"
+      ? await encodeVideoOutput(workingPath, jobDir, workingOptions)
+      : await optimizeGifInternal(workingPath, jobDir, workingOptions);
+  if (await hasUsableFile(result.outputPath)) {
+    // Intermediaires de cette conversion seulement, une fois le resultat exploitable.
+    await fs.rm(path.join(jobDir, "enhancement"), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(path.join(jobDir, "studio"), { recursive: true, force: true }).catch(() => {});
+  }
+  if (studioTools.hasStudioWork(studio)) {
+    result.selected = { ...result.selected, studio };
   }
   return result;
+}
+
+async function encodeVideoOutput(inputPath, jobDir, options = {}) {
+  const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+  const tools = await getToolStatus();
+  if (!tools.ffmpeg) {
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+  }
+  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la video" });
+  const sourceDuration = await getDurationSeconds(tools.ffprobePath, inputPath);
+  const durationSeconds = getEffectiveDuration(sourceDuration, options);
+  const enhancement = normalizeEnhancement(options.enhancement);
+  let workingPath = inputPath;
+  let workingOptions = { ...options, maxFps: options.maxFps || 60, enhancement };
+  if (enhancement === "anime-ai") {
+    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
+    workingPath = prepared.inputPath;
+    workingOptions = prepared.options;
+  }
+  // L'IA reconstruit les images seules : le son ne la traverse pas.
+  const hasAudio = enhancement === "anime-ai"
+    ? false
+    : options.studioApplied
+      ? Boolean(options.sourceHasAudio)
+      : await studioTools.hasAudioStream(execFileText, tools.ffprobePath, inputPath);
+  const fitMode = workingOptions.fitMode === "contain" ? "contain" : "cover";
+  const crop = getCropOptions(workingOptions);
+  return videoExport.encodeVideo({
+    tools,
+    runTool,
+    onProgress,
+    inputArgs: [...getFfmpegInputArgs(workingOptions), ...FFMPEG_TOLERANT_ARGS],
+    durationSeconds,
+    sourceFps: await getSourceFps(tools.ffprobePath, workingPath),
+    maxFps: Math.max(10, Math.min(Number(options.maxFps || 60), 60)),
+    squareFilter: (size) => buildVideoFilter({
+      fps: 60, size, fitMode, crop, enhancement: workingOptions.enhancement
+    }).replace(/^fps=[^,]+,/, ""),
+    preFilters: getEnhancementFilters(workingOptions.enhancement),
+    baseName: sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken"),
+    hasAudio,
+    progressStart: enhancement === "anime-ai" ? 34 : 8,
+    probeDimensions: tools.ffprobePath ? (file) => probeVideo(tools.ffprobePath, file) : null
+  }, workingPath, jobDir, options);
 }
 
 async function optimizeGifInternal(inputPath, jobDir, options = {}) {
@@ -1597,6 +1680,10 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 
 module.exports = {
   LUMA_MP4_MAX_SECONDS,
+  encodeVideoOutput,
+  getDurationSeconds,
+  getSourceFps,
+  runTool,
   buildLumaMp4Args,
   buildLumaMp4OutputName,
   getLumaMp4Fps,

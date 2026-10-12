@@ -25,6 +25,10 @@
             </div>
           </div>
           <div class="topbar-side">
+            <div class="luma-status" id="lumaStatus" aria-live="polite" title="Luma, sur 127.0.0.1:43129">
+              <span class="luma-dot"></span>
+              <span id="lumaStatusText">Luma : vérification</span>
+            </div>
             <div class="status-pills" id="toolStatus" aria-live="polite">
               <span class="pill pending">Verification</span>
             </div>
@@ -82,9 +86,9 @@
             </section>
 
             <label class="dropzone" id="dropzone">
-              <input id="videoFile" name="video" type="file" accept="video/mp4,video/*" multiple>
+              <input id="videoFile" name="video" type="file" accept="video/*,.mkv,.avi,.gif" multiple>
               <span class="drop-glyph" aria-hidden="true"></span>
-              <span class="drop-title">Deposer des MP4</span>
+              <span class="drop-title">Deposer des videos</span>
               <span class="drop-meta" id="fileMeta">Clips courts, idealement autour de 30 secondes</span>
             </label>
 
@@ -155,8 +159,165 @@
                   <span>300 MiB · 60 FPS</span>
                   <small>IA d’upscale · qualité max</small>
                 </button>
+                <button type="button" class="profile-button video-profile" data-preset="videoHd" aria-pressed="false">
+                  <strong>Vidéo HD</strong>
+                  <span>H.264 · 1080p · son</span>
+                  <small>Format d’origine · qualité haute</small>
+                </button>
+                <button type="button" class="profile-button video-profile" data-preset="share25" aria-pressed="false">
+                  <strong>Partage 25 Mo</strong>
+                  <span>H.264 · 720p · ≤ 25 MiB</span>
+                  <small>Deux passes · son gardé</small>
+                </button>
+                <button type="button" class="profile-button video-profile" data-preset="webmLight" aria-pressed="false">
+                  <strong>WebM léger</strong>
+                  <span>VP9 · 720p · muet</span>
+                  <small>Fichier compact pour le web</small>
+                </button>
+              </div>
+              <div class="custom-profiles" id="customProfiles"></div>
+              <button class="ghost-button save-profile-button" id="saveProfileButton" type="button">Enregistrer ces réglages comme profil</button>
+            </section>
+
+            <section class="video-panel" id="videoPanel" hidden>
+              <div class="section-head">
+                <div>
+                  <p class="eyebrow">Sortie vidéo</p>
+                  <h2>Codec, cadre et taille</h2>
+                </div>
+                <span class="section-note" id="videoEstimate">Qualité constante</span>
+              </div>
+              <div class="controls-grid video-grid">
+                <label class="select-field">
+                  <span>Codec</span>
+                  <select name="videoCodec" id="videoCodec">
+                    <option value="h264">MP4 · H.264 (partout)</option>
+                    <option value="hevc">MP4 · H.265 (plus léger)</option>
+                    <option value="vp9">WebM · VP9 (web)</option>
+                    <option value="av1">WebM · AV1 (le plus léger, lent)</option>
+                  </select>
+                </label>
+                <label class="select-field">
+                  <span>Définition</span>
+                  <select name="videoSize" id="videoSize">
+                    <option value="640">640 px</option>
+                    <option value="720">720 px</option>
+                    <option value="1080" selected>1080 px</option>
+                    <option value="source">Source</option>
+                  </select>
+                </label>
+                <fieldset>
+                  <legend>Cadre</legend>
+                  <div class="segmented">
+                    <label><input type="radio" name="videoFrame" value="square" checked><span>Carré Kraken</span></label>
+                    <label><input type="radio" name="videoFrame" value="original"><span>Format d’origine</span></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Qualité</legend>
+                  <div class="segmented three">
+                    <label><input type="radio" name="videoQuality" value="high" checked><span>Haute</span></label>
+                    <label><input type="radio" name="videoQuality" value="balanced"><span>Équilibrée</span></label>
+                    <label><input type="radio" name="videoQuality" value="small"><span>Légère</span></label>
+                  </div>
+                </fieldset>
+                <label class="number-field">
+                  <span>Taille cible (MiB, vide = qualité constante)</span>
+                  <input name="videoTargetMiB" id="videoTargetMiB" type="number" min="1" max="4000" step="1" placeholder="libre">
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" name="videoAudio" value="keep" id="videoAudio">
+                  <span>Garder le son</span>
+                </label>
               </div>
             </section>
+
+            <details class="studio-settings" id="studioSettings">
+              <summary>
+                <span class="advanced-summary-title">Atelier</span>
+                <span class="advanced-summary-note" id="studioSummary">Vitesse, couleurs, orientation, bandes noires, boucle</span>
+              </summary>
+              <div class="studio-body">
+                <div class="controls-grid studio-grid">
+                  <label class="select-field">
+                    <span>Vitesse</span>
+                    <select name="speed" id="studioSpeed">
+                      <option value="0.25">×0,25 · ralenti</option>
+                      <option value="0.5">×0,5</option>
+                      <option value="0.75">×0,75</option>
+                      <option value="1" selected>Normale</option>
+                      <option value="1.25">×1,25</option>
+                      <option value="1.5">×1,5</option>
+                      <option value="2">×2</option>
+                      <option value="3">×3</option>
+                      <option value="4">×4 · accéléré</option>
+                    </select>
+                  </label>
+                  <label class="select-field">
+                    <span>Rotation</span>
+                    <select name="rotate" id="studioRotate">
+                      <option value="0" selected>Aucune</option>
+                      <option value="90">90° horaire</option>
+                      <option value="180">180°</option>
+                      <option value="270">90° anti-horaire</option>
+                    </select>
+                  </label>
+                  <label class="range-field">
+                    <span>Luminosité</span>
+                    <output data-studio-output="brightness">0</output>
+                    <input name="brightness" type="range" min="-100" max="100" step="1" value="0">
+                  </label>
+                  <label class="range-field">
+                    <span>Contraste</span>
+                    <output data-studio-output="contrast">0</output>
+                    <input name="contrast" type="range" min="-100" max="100" step="1" value="0">
+                  </label>
+                  <label class="range-field">
+                    <span>Saturation</span>
+                    <output data-studio-output="saturation">0</output>
+                    <input name="saturation" type="range" min="-100" max="100" step="1" value="0">
+                  </label>
+                  <label class="range-field">
+                    <span>Netteté</span>
+                    <output data-studio-output="sharpen">0</output>
+                    <input name="sharpen" type="range" min="0" max="100" step="1" value="0">
+                  </label>
+                  <label class="toggle-row"><input type="checkbox" name="flipH" value="true"><span>Miroir horizontal</span></label>
+                  <label class="toggle-row"><input type="checkbox" name="flipV" value="true"><span>Miroir vertical</span></label>
+                  <div class="studio-tool">
+                    <span class="studio-tool-title">Bandes noires</span>
+                    <input type="hidden" name="barsCrop" id="barsCrop" value="">
+                    <div class="studio-tool-actions">
+                      <button class="secondary-button" id="detectBarsButton" type="button">Détecter et retirer</button>
+                      <button class="ghost-button" id="clearBarsButton" type="button" hidden>Garder les bandes</button>
+                    </div>
+                    <small id="barsStatus">Aucune bande retirée.</small>
+                  </div>
+                  <fieldset class="studio-loop">
+                    <legend>Boucle</legend>
+                    <div class="segmented three">
+                      <label><input type="radio" name="loopMode" value="normal" checked><span>Normale</span></label>
+                      <label><input type="radio" name="loopMode" value="pingpong"><span>Aller-retour</span></label>
+                      <label><input type="radio" name="loopMode" value="crossfade"><span>Fondu</span></label>
+                    </div>
+                    <label class="range-field crossfade-field" id="crossfadeField" hidden>
+                      <span>Durée du fondu</span>
+                      <output data-studio-output="crossfade">0,5 s</output>
+                      <input name="crossfade" type="range" min="0.1" max="3" step="0.1" value="0.5">
+                    </label>
+                    <div class="studio-tool-actions">
+                      <button class="secondary-button" id="findLoopButton" type="button">Trouver la boucle</button>
+                      <span id="loopStatus" class="loop-status"></span>
+                    </div>
+                    <div class="loop-suggestions" id="loopSuggestions"></div>
+                  </fieldset>
+                </div>
+                <div class="studio-footer">
+                  <button class="ghost-button" id="resetStudioButton" type="button">Tout remettre à zéro</button>
+                  <small>L’aperçu montre la vitesse, les couleurs, l’orientation et le recadrage ; la boucle s’applique à la conversion.</small>
+                </div>
+              </div>
+            </details>
 
             <details class="advanced-settings" id="advancedSettings">
               <summary>
@@ -243,6 +404,10 @@
                   <label>
                     <input type="radio" name="outputFormat" value="luma-mp4">
                     <span>MP4 pour Luma</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="outputFormat" value="video">
+                    <span>Vidéo</span>
                   </label>
                 </div>
               </fieldset>
@@ -333,6 +498,27 @@
               </div>
             </section>
 
+            <section class="watch-panel" id="watchPanel">
+              <div class="tool-config-head">
+                <div>
+                  <p class="eyebrow">Automatique</p>
+                  <h2>Dossier surveillé</h2>
+                </div>
+                <span class="pill" id="watchBadge">Arrêté</span>
+              </div>
+              <p class="watch-hint">Chaque nouvelle vidéo déposée dans ce dossier est convertie avec les réglages enregistrés, puis passe par « Après la conversion ». Les fichiers du dossier ne sont jamais modifiés.</p>
+              <label class="path-field">
+                <span>Dossier</span>
+                <input id="watchFolderInput" type="text" spellcheck="false" placeholder="C:\Users\…\Videos\Kraken">
+              </label>
+              <div class="tool-config-actions">
+                <button class="secondary-button" id="watchStartButton" type="button">Surveiller avec les réglages actuels</button>
+                <button class="ghost-button" id="watchStopButton" type="button">Arrêter</button>
+                <span id="watchMessage" role="status" aria-live="polite"></span>
+              </div>
+              <ul class="watch-events" id="watchEvents"></ul>
+            </section>
+
             <section class="advanced-panel">
               <div class="advanced-head">
                 <div>
@@ -379,6 +565,18 @@
               </div>
             </details>
 
+            <div class="after-convert">
+              <label class="select-field after-convert-field">
+                <span>Après la conversion</span>
+                <select name="afterConvert" id="afterConvert">
+                  <option value="none">Ne rien faire</option>
+                  <option value="add">Ajouter à Luma</option>
+                  <option value="scene">Ajouter à Luma et créer une scène assortie</option>
+                  <option value="show">Afficher tout de suite sur le Kraken (scène assortie)</option>
+                </select>
+              </label>
+            </div>
+
             <div class="actions">
               <button class="primary-button" id="convertButton" type="submit" disabled>
                 Generer le GIF
@@ -393,6 +591,7 @@
                 <video id="videoPreview" loop playsinline hidden></video>
                 <img id="gifPreview" alt="Apercu du GIF genere" hidden>
                 <video id="mp4Preview" loop muted playsinline hidden></video>
+                <canvas id="krakenCanvas" width="640" height="640" hidden></canvas>
                 <div class="screen-placeholder" id="screenPlaceholder">
                   <span>640</span>
                 </div>
@@ -402,6 +601,7 @@
                 <button class="preview-button" type="button" data-preview-mode="gif">GIF</button>
               </div>
               <div class="preview-source" id="previewSourceLabel">Aucune source</div>
+              <div class="cadence-label" id="cadenceLabel" hidden></div>
 
               <section class="preview-editor" id="previewEditor" hidden>
                 <div class="preview-editor-head">
@@ -438,6 +638,7 @@
                     <span aria-hidden="true">|&lt;</span>
                   </button>
                 </div>
+                <p class="shortcut-hint">Espace : lecture · I / O : début / fin ici · ← → : une image · Ctrl+Entrée : convertir</p>
 
                 <div class="volume-row">
                   <label class="volume-label" for="volumeSlider">Volume</label>
@@ -501,6 +702,8 @@
           <div class="result-actions">
             <button class="secondary-button" id="optimizeMoreButton" type="button">Optimiser plus</button>
             <button class="luma-button" id="addToLumaButton" type="button" hidden>Ajouter à Luma</button>
+            <button class="luma-button" id="sceneToLumaButton" type="button" hidden>Scène assortie</button>
+            <button class="luma-button" id="showOnKrakenButton" type="button" hidden>Afficher sur le Kraken</button>
             <a class="download-button" id="downloadLink" href="#" download>Telecharger</a>
           </div>
         </section>
@@ -511,12 +714,26 @@
               <p class="eyebrow">Historique</p>
               <h2 id="historyTitle">Conversions recentes</h2>
             </div>
-            <button class="secondary-button" id="cleanupButton" type="button">Nettoyer</button>
+            <div class="history-tools">
+              <input id="historySearch" type="search" placeholder="Rechercher" aria-label="Rechercher dans l'historique">
+              <select id="historyFilter" aria-label="Filtrer l'historique">
+                <option value="all">Tout</option>
+                <option value="gif">GIF</option>
+                <option value="luma-mp4">MP4 pour Luma</option>
+                <option value="video">Vidéos</option>
+                <option value="luma">Envoyés à Luma</option>
+                <option value="error">Erreurs</option>
+              </select>
+              <button class="ghost-button" id="cleanupSourcesButton" type="button" title="Sources téléchargées ou reçues depuis plus de 7 jours, sauf celles de la file">Nettoyer les sources</button>
+              <button class="secondary-button" id="cleanupButton" type="button">Nettoyer</button>
+            </div>
           </div>
+          <p class="storage-line" id="storageLine"></p>
           <div class="history-list" id="historyList"></div>
         </section>
       </section>
     </main>
+    <script src="/studio.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

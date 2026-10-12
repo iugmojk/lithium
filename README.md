@@ -1,6 +1,81 @@
 # Kraken GIF Optimizer
 
-Application locale Windows pour convertir une video MP4 courte en GIF optimise pour un ecran NZXT Kraken Elite 360 RGB.
+Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
+
+## Nouveautés de la version 1.0 (12 octobre 2026)
+
+KGO ne fait plus seulement des GIF pour l'écran du Kraken : c'est un petit
+studio vidéo local, relié à Luma dans les deux sens.
+
+- **Sortie vidéo** (`Format > Vidéo`, ou les profils `Vidéo HD`,
+  `Partage 25 Mo` et `WebM léger`) : MP4 H.264, MP4 H.265, WebM VP9 ou
+  WebM AV1 ; cadre carré pour le Kraken ou format d'origine ; 640, 720,
+  1080 px ou la définition de la source, jamais agrandie (le nom du fichier
+  donne la définition réellement obtenue) ; qualité constante (haute,
+  équilibrée, légère) ou **taille cible** en MiB, tenue en deux passes ; son
+  gardé ou retiré.
+- **Atelier** : vitesse de ×0,25 à ×4 (le son suit), luminosité, contraste,
+  saturation, netteté, miroirs, rotation. L'aperçu montre ces retouches en
+  direct.
+- **Bandes noires** : « Détecter et retirer » trouve la zone utile commune à
+  plusieurs images de l'extrait et la recadre.
+- **Boucle parfaite** : `Aller-retour` (la vidéo puis son envers) ou `Fondu`
+  (la fin se fond dans le début, durée réglable). « Trouver la boucle »
+  cherche dans l'extrait les deux instants les plus semblables et propose
+  trois boucles prêtes à appliquer.
+- **Aperçu fidèle au Kraken** : les navigateurs affichent 100 ms toute image
+  GIF de 10 ms ou moins, si bien qu'un GIF à 60 FPS y saccade. L'aperçu du
+  résultat respecte maintenant les délais réels, au rythme d'un écran 60 Hz,
+  et affiche la cadence mesurée.
+- **Luma en direct** : la pastille de l'en-tête indique si Luma est ouvert et
+  quelle scène il affiche. Un résultat peut être ajouté à Luma, devenir une
+  **scène assortie** (le média sur le Kraken, ses couleurs sur les
+  ventilateurs, la RAM et le GPU) ou être **affiché tout de suite sur le
+  Kraken**. Le menu `Après la conversion` fait la même chose automatiquement
+  pour chaque entrée. Luma reçoit le nom de l'entrée et sa provenance (compte
+  et lien TikTok).
+- **Luma → KGO** : le bouton « Vers KGO » d'un média de Luma le dépose dans la
+  file de KGO (lancé au besoin) pour le recadrer, l'améliorer ou le convertir.
+- **Dossier surveillé** (Paramètres avancés) : chaque nouvelle vidéo déposée
+  dans un dossier est convertie avec les réglages enregistrés, puis passe par
+  `Après la conversion`. Ce qui s'y trouvait déjà n'est pas converti, et les
+  fichiers du dossier ne sont jamais modifiés.
+- **Profils personnels** : « Enregistrer ces réglages comme profil » garde le
+  format, l'atelier et l'envoi à Luma sous un nom (douze au plus).
+- **Historique** : recherche, filtre (GIF, MP4 pour Luma, vidéos, envoyés à
+  Luma, erreurs), suppression d'une seule conversion, espace disque occupé et
+  « Nettoyer les sources » (sources de plus de 7 jours, sauf celles de la file).
+- **Raccourcis** : Espace lecture, I / O début et fin, ← → une image (Maj : une
+  seconde), Ctrl+Entrée convertir.
+- **Formats d'entrée** : MKV, AVI et GIF en plus du MP4, du MOV et du WebM.
+- Correction : la progression de l'encodage « MP4 pour Luma » restait bloquée
+  (motif `\d` manquant).
+
+### Contrat local ajouté
+
+Tout reste sur `127.0.0.1` :
+
+- `GET /api/luma/status` : Luma joignable ou non, version, mode, scène active ;
+- `POST /api/jobs/{id}/luma` avec `{"mode": "add" | "scene" | "show"}` ;
+- `POST /api/inbox/file` avec `{"path", "name", "origin"}` : chemin absolu
+  d'une vidéo ou d'un GIF ; refusé avec un en-tête `Origin` étranger ou sans
+  `Content-Type: application/json`, pour qu'une page web ne puisse pas y
+  déposer de chemin ;
+- `POST /api/sources/inbox/{id}` : copie (ou conversion en MP4 pour l'aperçu)
+  du fichier reçu dans `sources/` ;
+- `GET /api/storage`, `DELETE /api/jobs/{id}`, `POST /api/sources/cleanup` ;
+- `GET /api/watch` et `POST /api/watch` (`watch.json` dans le dossier de
+  données).
+
+`KGO_LUMA_PORT` change le port de Luma (tests) ; par défaut 43129.
+
+### Ce qui reste à vérifier à la main
+
+Les tests automatiques encodent de vraies vidéos avec le FFmpeg fourni et font
+dialoguer KGO avec une API Luma en simulation. Restent à vérifier en usage
+réel : l'AV1 et le H.265 sur de longues vidéos (temps d'encodage), l'aperçu
+H.265 dans Chrome selon le décodeur matériel, et l'affichage sur le vrai
+Kraken d'une scène créée depuis KGO.
 
 ## Ce qu'il faut
 
@@ -17,6 +92,7 @@ Les boutons de profil donnent directement les modes de sortie courants :
   IA d'upscale Real-ESRGAN, sans cible de taille (voir plus bas) ;
 - `NZXT CAM 32`: cible 32 MiB, 60 FPS maximum, sans IA d'upscale ;
 - `NZXT CAM 60`: cible 60 MiB, 60 FPS maximum, sans IA d'upscale ;
+- `Vidéo HD`, `Partage 25 Mo` et `WebM léger`: sorties vidéo (voir plus haut) ;
 - `Luma 100`, `Luma 200`, `Luma 250` et `Luma 300`: cible correspondante,
   60 FPS maximum, IA d'upscale Real-ESRGAN et priorité qualité.
 

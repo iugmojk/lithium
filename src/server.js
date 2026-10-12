@@ -4,7 +4,9 @@ const fs = require("fs/promises");
 const fsSync = require("fs");
 const http = require("http");
 const path = require("path");
-const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig } = require("./encoder");
+const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig, runTool } = require("./encoder");
+const lumaBridge = require("./luma-bridge");
+const { FolderWatcher } = require("./watch-folder");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT_DIR, "public");
@@ -19,13 +21,22 @@ const MAX_UPLOAD_BYTES = 750 * 1024 * 1024;
 const MAX_TIKTOK_BYTES = 4 * 1024 * 1024 * 1024;
 const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
-const APP_VERSION = "2026-09-30-luma-mp4";
+const APP_VERSION = "2026-10-12-kgo-1.0";
 const CHROME_FALLBACK_TIMEOUT_MS = 45 * 1000;
 const TIKTOK_SEARCH_TIMEOUT_MS = 55 * 1000;
 const CHROME_FALLBACK_MAX_HTML_BYTES = 24 * 1024 * 1024;
-const LUMA_HOST = "127.0.0.1";
-const LUMA_PORT = 43129;
-const LUMA_IMPORT_TIMEOUT_MS = 15 * 60 * 1000;
+const WATCH_FILE = path.join(DATA_DIR, "watch.json");
+// Fichiers qu'une autre application locale (Luma) peut déposer dans la boîte d'entrée.
+const INBOX_FILE_PATTERN = /\.(mp4|m4v|mov|webm|mkv|avi|gif|webp)$/i;
+// Formats que l'aperçu <video> de Chrome ne lit pas : convertis en MP4 sans perte visible.
+const TRANSCODE_PATTERN = /\.(avi|gif|webp|mkv)$/i;
+const ENCODE_FIELDS = [
+  "targetMiB", "outputFormat", "maxFps", "priority", "fitMode", "allowScaleDown", "engine",
+  "enhancement", "aiModel", "timing", "startTime", "endTime", "cropZoom", "cropX", "cropY",
+  "exportLabel", "videoCodec", "videoFrame", "videoSize", "videoQuality", "videoTargetMiB",
+  "videoAudio", "speed", "brightness", "contrast", "saturation", "sharpen", "flipH", "flipV",
+  "rotate", "barsCrop", "loopMode", "crossfade"
+];
 const jobs = new Map();
 let inboxWriteQueue = Promise.resolve();
 const tiktokSearchRequests = new Map();
@@ -137,7 +148,9 @@ function toPublicJob(job) {
     queueNumber: job.queueNumber || null,
     queuePosition: job.queuePosition || null,
     batchSize: job.batchSize || null,
-    queueName: job.queueName || null
+    queueName: job.queueName || null,
+    origin: job.origin || null,
+    luma: job.luma || null
   };
 }
 
@@ -171,7 +184,9 @@ function toHistoryEntry(job) {
     queueNumber: publicJob.queueNumber,
     queuePosition: publicJob.queuePosition,
     batchSize: publicJob.batchSize,
-    queueName: publicJob.queueName
+    queueName: publicJob.queueName,
+    origin: publicJob.origin,
+    luma: publicJob.luma
   };
 }
 
@@ -400,63 +415,49 @@ function resolveCompletedOutput(job) {
   return filePath.startsWith(`${outputDir}${path.sep}`) ? filePath : null;
 }
 
-function requestLumaMediaImport(sourcePath) {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({
-      request_id: crypto.randomUUID(),
-      action: "import_media",
-      parameters: { source_path: sourcePath }
-    });
-    const request = http.request({
-      host: LUMA_HOST,
-      port: LUMA_PORT,
-      path: "/v1/actions",
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(body)
-      }
-    }, (response) => {
-      const chunks = [];
-      let total = 0;
-      response.on("data", (chunk) => {
-        total += chunk.length;
-        if (total <= MAX_UPLOAD_BYTES) chunks.push(chunk);
-      });
-      response.on("end", () => {
-        let payload = {};
-        try {
-          payload = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-        } catch {
-          reject(new Error("Luma a renvoye une reponse illisible."));
-          return;
-        }
-        if ((response.statusCode || 500) >= 400 || payload.success !== true) {
-          const error = new Error(payload.error?.message || "Luma a refuse le media.");
-          error.statusCode = response.statusCode === 404 ? 409 : response.statusCode || 502;
-          reject(error);
-          return;
-        }
-        resolve(payload.result || {});
-      });
-    });
-    request.setTimeout(LUMA_IMPORT_TIMEOUT_MS, () => {
-      request.destroy(new Error("La preparation du media dans Luma a expire."));
-    });
-    request.on("error", (error) => {
-      if (error.code === "ECONNREFUSED") {
-        const unavailable = new Error("Luma n'est pas lance. Ouvre Luma puis reessaie.");
-        unavailable.statusCode = 503;
-        reject(unavailable);
-        return;
-      }
-      reject(error);
-    });
-    request.end(body);
-  });
+function lumaContext(job) {
+  const outputStem = job.outputName ? path.parse(job.outputName).name : "";
+  const name = job.queueName || outputStem || "KGO";
+  const origin = { app: "kgo", job_id: String(job.id || "") };
+  // Le compte n'a de sens que pour TikTok ; sinon le nom de l'entrée suffit.
+  const label = (job.sourceType === "tiktok" ? job.accountName : null) || job.queueName || "";
+  if (label) origin.label = String(label);
+  if (/^https?:\/\//i.test(job.sourceUrl || "")) origin.url = job.sourceUrl;
+  return { name, origin };
+}
+
+async function recordLumaOutcome(jobId, luma) {
+  const live = jobs.get(jobId);
+  if (live) {
+    live.luma = luma;
+    await writeJobManifest(live);
+    return;
+  }
+  const jobDir = resolveJobDir(jobId);
+  if (!jobDir) return;
+  const manifestPath = path.join(jobDir, JOB_MANIFEST);
+  const manifest = await readJsonFile(manifestPath);
+  if (!manifest) return;
+  manifest.luma = luma;
+  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8").catch(() => {});
+}
+
+function lumaSuccess(outcome) {
+  return {
+    status: "ok",
+    mode: outcome.mode,
+    mediaId: outcome.mediaId,
+    profileId: outcome.scene?.profile_id || null,
+    applied: Boolean(outcome.scene?.applied),
+    message: lumaBridge.describeOutcome(outcome),
+    at: new Date().toISOString()
+  };
 }
 
 async function handleAddJobToLuma(req, res, jobId) {
+  const body = await readJsonBody(req).catch(() => ({}));
+  const requested = lumaBridge.normalizeAfterConvert(body.mode);
+  const mode = requested === "none" ? "add" : requested;
   const job = await findHistoryJob(jobId);
   const filePath = resolveCompletedOutput(job);
   if (!filePath) {
@@ -471,12 +472,19 @@ async function handleAddJobToLuma(req, res, jobId) {
     return;
   }
 
-  const media = await requestLumaMediaImport(filePath);
+  const outcome = await lumaBridge.sendToLuma(filePath, mode, lumaContext(job));
+  const luma = lumaSuccess(outcome);
+  await recordLumaOutcome(jobId, luma);
   sendJson(res, 200, {
     ok: true,
-    message: /.mp4$/i.test(filePath) ? "MP4 ajoute aux medias Luma." : "GIF ajoute aux medias Luma.",
-    media
+    message: luma.message,
+    media: { media_id: outcome.mediaId, name: outcome.mediaName },
+    luma
   });
+}
+
+async function handleLumaStatus(_req, res) {
+  sendJson(res, 200, { ok: true, luma: await lumaBridge.getLumaStatus() });
 }
 
 function resolveJobInput(job) {
@@ -743,7 +751,9 @@ function normalizeInboxEntry(body) {
 
 async function readInbox() {
   const data = await readJsonFile(INBOX_FILE);
-  return Array.isArray(data?.items) ? data.items.filter((item) => item?.id && item?.url).slice(-100) : [];
+  return Array.isArray(data?.items)
+    ? data.items.filter((item) => item?.id && (item?.url || item?.path)).slice(-100)
+    : [];
 }
 
 async function writeInbox(items) {
@@ -1404,32 +1414,13 @@ async function handleConvert(req, res) {
   await fs.writeFile(inputPath, upload.content);
 
   const result = await optimizeGif(inputPath, jobDir, {
-    targetMiB: fields.targetMiB,
-    outputFormat: fields.outputFormat,
-    maxFps: fields.maxFps,
-    priority: fields.priority,
-    fitMode: fields.fitMode,
-    allowScaleDown: fields.allowScaleDown,
-    engine: fields.engine,
-    enhancement: fields.enhancement,
-    aiModel: fields.aiModel,
-    timing: fields.timing,
-    startTime: fields.startTime,
-    endTime: fields.endTime,
-    cropZoom: fields.cropZoom,
-    cropX: fields.cropX,
-    cropY: fields.cropY,
-    exportLabel: fields.exportLabel,
+    ...buildEncodeOptions(fields),
     outputBaseName: buildOutputBaseName(inputName, fields)
   });
 
   sendJson(res, 200, {
     ok: result.ok,
-    message: result.format === "mp4"
-      ? "MP4 pour Luma pret."
-      : result.ok
-      ? "GIF genere sous la limite."
-      : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.",
+    message: resultMessage(result),
     downloadUrl: `/downloads/${jobId}/${encodeURIComponent(result.outputName)}`,
     outputName: result.outputName,
     selected: result.selected,
@@ -1464,9 +1455,35 @@ async function readMultipartUpload(req) {
   return { fields, upload };
 }
 
+function buildEncodeOptions(fields = {}) {
+  const options = {};
+  for (const key of ENCODE_FIELDS) {
+    if (fields[key] !== undefined) options[key] = fields[key];
+  }
+  return options;
+}
+
+function resultMessage(result) {
+  if (result.selected?.codecLabel) {
+    return result.ok
+      ? `Video ${result.selected.codecLabel} prete.`
+      : `Video ${result.selected.codecLabel} prete, au-dessus de la taille visee.`;
+  }
+  if (result.format === "mp4") return "MP4 pour Luma pret.";
+  return result.ok
+    ? "GIF genere sous la limite."
+    : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.";
+}
+
 function getFieldsFromJsonBody(body) {
   const rawFields = body && typeof body.fields === "object" && body.fields !== null ? body.fields : body;
+  const studioFields = {};
+  for (const key of ENCODE_FIELDS) {
+    if (rawFields[key] !== undefined && typeof rawFields[key] !== "object") studioFields[key] = rawFields[key];
+  }
   return {
+    ...studioFields,
+    afterConvert: lumaBridge.normalizeAfterConvert(rawFields.afterConvert),
     targetMiB: normalizeTargetMiB(rawFields.targetMiB),
     outputFormat: normalizeOutputFormat(rawFields.outputFormat),
     maxFps: rawFields.maxFps,
@@ -1656,10 +1673,11 @@ async function handleCreateSourceJob(req, res) {
     ok: false,
     progress: 1,
     stage: "queued",
-    message: "Source TikTok prete",
+    message: sourceManifest.sourceType === "luma" ? "Source Luma prete" : "Source TikTok prete",
     inputName,
     inputPath,
-    sourceType: "tiktok",
+    sourceType: sourceManifest.sourceType === "luma" ? "luma" : "tiktok",
+    origin: sourceManifest.origin || null,
     sourceUrl: body.sourceUrl || sourceManifest.sourceUrl || null,
     sourceId,
     accountName: body.accountName || sourceManifest.accountName || null,
@@ -1728,22 +1746,7 @@ async function runJob(job) {
   }
 
   const result = await optimizeGif(job.inputPath, job.jobDir, {
-    targetMiB: fields.targetMiB,
-    outputFormat: fields.outputFormat,
-    maxFps: fields.maxFps,
-    priority: fields.priority,
-    fitMode: fields.fitMode,
-    allowScaleDown: fields.allowScaleDown,
-    engine: fields.engine,
-    enhancement: fields.enhancement,
-    aiModel: fields.aiModel,
-    timing: fields.timing,
-    startTime: fields.startTime,
-    endTime: fields.endTime,
-    cropZoom: fields.cropZoom,
-    cropX: fields.cropX,
-    cropY: fields.cropY,
-    exportLabel: fields.exportLabel,
+    ...buildEncodeOptions(fields),
     outputBaseName: buildOutputBaseName(job.inputName, fields, job),
     onProgress: (event) => {
       if (job.sourceType === "tiktok") {
@@ -1757,16 +1760,29 @@ async function runJob(job) {
     }
   });
 
+  const afterConvert = lumaBridge.normalizeAfterConvert(fields.afterConvert);
+  if (afterConvert !== "none") {
+    // Avant « termine » : l'interface affiche le résultat de Luma avec la conversion.
+    updateJob(job, {
+      stage: "luma",
+      progress: 99,
+      message: afterConvert === "add" ? "Envoi a Luma" : "Envoi a Luma et creation de la scene",
+      outputName: result.outputName
+    });
+    try {
+      const outcome = await lumaBridge.sendToLuma(result.outputPath, afterConvert, lumaContext(job));
+      job.luma = lumaSuccess(outcome);
+    } catch (error) {
+      job.luma = { status: "error", mode: afterConvert, message: error.message || "Luma indisponible.", at: new Date().toISOString() };
+    }
+  }
+
   updateJob(job, {
     status: "complete",
     ok: result.ok,
     progress: 100,
     stage: result.ok ? "complete" : "warning",
-    message: result.format === "mp4"
-      ? "MP4 pour Luma pret."
-      : result.ok
-      ? "GIF genere sous la limite."
-      : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.",
+    message: resultMessage(result),
     downloadUrl: `/downloads/${job.id}/${encodeURIComponent(result.outputName)}`,
     outputName: result.outputName,
     selected: result.selected,
@@ -1798,7 +1814,7 @@ async function handleDownload(req, res, url) {
     return;
   }
 
-  if (path.extname(filePath).toLowerCase() === ".mp4") {
+  if ([".mp4", ".webm", ".mkv", ".mov"].includes(path.extname(filePath).toLowerCase())) {
     // Apercu <video> : lecture en boucle et deplacement exigent les requetes Range.
     await serveVideoFile(req, res, filePath);
     return;
@@ -1886,6 +1902,278 @@ async function handleSourceVideo(req, res, url) {
   await serveVideoFile(req, res, filePath);
 }
 
+
+// ---------------------------------------------------------------- KGO 1.0
+
+function isOwnOrigin(origin) {
+  return origin === `http://localhost:${PORT}` || origin === `http://127.0.0.1:${PORT}`;
+}
+
+// Une page web ouverte dans le navigateur ne peut pas déposer de chemin local :
+// en-tête Origin étranger refusé, JSON exigé (une requête « simple » ne passe pas).
+function rejectForeignRequest(req, res) {
+  const origin = req.headers.origin;
+  if (origin && !isOwnOrigin(origin)) {
+    sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
+    return true;
+  }
+  if (!String(req.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
+    sendJson(res, 415, { ok: false, error: "Content-Type doit etre application/json." });
+    return true;
+  }
+  return false;
+}
+
+async function normalizeInboxFile(body) {
+  const rawPath = String(body?.path || "").trim();
+  if (!rawPath || !path.isAbsolute(rawPath) || !INBOX_FILE_PATTERN.test(rawPath)) {
+    const error = new Error("Indique le chemin absolu d'une video ou d'un GIF.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const resolved = path.resolve(rawPath);
+  const stat = await fs.stat(resolved).catch(() => null);
+  if (!stat?.isFile()) {
+    const error = new Error("Fichier introuvable.");
+    error.statusCode = 404;
+    throw error;
+  }
+  if (stat.size > MAX_TIKTOK_BYTES) {
+    const error = new Error("Fichier trop lourd pour KGO.");
+    error.statusCode = 413;
+    throw error;
+  }
+  const origin = body?.origin && typeof body.origin === "object" ? body.origin : {};
+  return {
+    id: crypto.randomUUID(),
+    sourceType: "file",
+    path: resolved,
+    name: normalizeInboxText(body?.name || path.parse(resolved).name, 120) || "Video",
+    origin: normalizeInboxText(origin.app, 40) || "local",
+    originMediaId: normalizeInboxText(origin.media_id, 64),
+    sizeBytes: stat.size,
+    receivedAt: new Date().toISOString()
+  };
+}
+
+async function handleAddFileToInbox(req, res) {
+  if (rejectForeignRequest(req, res)) return;
+  const entry = await normalizeInboxFile(await readJsonBody(req));
+  const result = await mutateInbox(async (items) => {
+    const existing = items.find((item) => item.path && item.path.toLowerCase() === entry.path.toLowerCase());
+    if (existing) return { items, value: { item: existing, duplicate: true } };
+    return { items: [...items, entry].slice(-100), value: { item: entry, duplicate: false } };
+  });
+  sendJson(res, result.duplicate ? 200 : 201, { ok: true, ...result });
+}
+
+// Copie la vidéo reçue dans les sources de KGO (convertie en MP4 si l'aperçu du
+// navigateur ne sait pas la lire) : le fichier d'origine n'est jamais modifié.
+async function handleCreateInboxSource(_req, res, inboxId) {
+  const entry = (await readInbox()).find((item) => item.id === inboxId && item.path);
+  if (!entry) {
+    sendJson(res, 404, { ok: false, error: "Entree de boite d'entree introuvable." });
+    return;
+  }
+  const stat = await fs.stat(entry.path).catch(() => null);
+  if (!stat?.isFile()) {
+    sendJson(res, 404, { ok: false, error: "Le fichier envoye n'existe plus." });
+    return;
+  }
+  const sourceId = crypto.randomUUID();
+  const sourceDir = path.join(SOURCES_DIR, sourceId);
+  await fs.mkdir(sourceDir, { recursive: true });
+  try {
+    const baseName = sanitizeNamePart(entry.name, "video");
+    let videoPath;
+    if (TRANSCODE_PATTERN.test(entry.path)) {
+      const tools = await getToolStatus();
+      if (!tools.ffmpeg) throw new Error("FFmpeg est introuvable : impossible de preparer cette source.");
+      videoPath = path.join(sourceDir, `${baseName}.mp4`);
+      await runTool(tools.ffmpegPath, [
+        "-hide_banner", "-loglevel", "error", "-y", "-i", entry.path,
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "medium", "-crf", "10",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", videoPath
+      ]);
+    } else {
+      videoPath = path.join(sourceDir, `${baseName}${path.extname(entry.path).toLowerCase()}`);
+      await fs.copyFile(entry.path, videoPath);
+    }
+    const videoStat = await fs.stat(videoPath);
+    const source = {
+      ...toPublicSource(sourceId, null, videoPath, videoStat, {
+        accountName: entry.origin === "luma" ? "Luma" : "Fichier",
+        accountSlug: baseName
+      }),
+      sourceType: entry.origin === "luma" ? "luma" : "file-inbox",
+      name: entry.name,
+      origin: { app: entry.origin, media_id: entry.originMediaId || null }
+    };
+    await writeSourceManifest(sourceDir, source);
+    sendJson(res, 200, { ok: true, source });
+  } catch (error) {
+    await fs.rm(sourceDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function listDirectoryEntries(root) {
+  try {
+    return (await fs.readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && isSafeJobId(entry.name));
+  } catch {
+    return [];
+  }
+}
+
+async function handleStorage(_req, res) {
+  const jobEntries = await listDirectoryEntries(JOBS_DIR);
+  const sourceEntries = await listDirectoryEntries(SOURCES_DIR);
+  let jobsBytes = 0;
+  for (const entry of jobEntries) jobsBytes += await getDirectorySize(path.join(JOBS_DIR, entry.name));
+  let sourcesBytes = 0;
+  for (const entry of sourceEntries) sourcesBytes += await getDirectorySize(path.join(SOURCES_DIR, entry.name));
+  sendJson(res, 200, {
+    ok: true,
+    jobs: { count: jobEntries.length, bytes: jobsBytes },
+    sources: { count: sourceEntries.length, bytes: sourcesBytes }
+  });
+}
+
+async function handleDeleteJob(_req, res, jobId) {
+  const job = jobs.get(jobId);
+  if (job && (job.status === "running" || job.status === "queued")) {
+    sendJson(res, 409, { ok: false, error: "Cette conversion est en cours." });
+    return;
+  }
+  const jobDir = resolveJobDir(jobId);
+  if (!jobDir) {
+    sendJson(res, 400, { ok: false, error: "Identifiant invalide." });
+    return;
+  }
+  const freedBytes = await getDirectorySize(jobDir);
+  await fs.rm(jobDir, { recursive: true, force: true });
+  jobs.delete(jobId);
+  sendJson(res, 200, { ok: true, freedBytes, freedMiB: Number((freedBytes / 1024 / 1024).toFixed(2)) });
+}
+
+// Sources téléchargées ou reçues : supprimées après N jours, sauf celles que la
+// file du navigateur utilise encore (liste « keep » envoyée par l'interface).
+async function cleanupSources({ olderThanDays = 7, keep = [] } = {}) {
+  const limit = Date.now() - Math.max(0, Number(olderThanDays) || 0) * 24 * 60 * 60 * 1000;
+  const kept = new Set((Array.isArray(keep) ? keep : []).map(String));
+  let deleted = 0;
+  let freedBytes = 0;
+  for (const entry of await listDirectoryEntries(SOURCES_DIR)) {
+    if (kept.has(entry.name)) continue;
+    const sourceDir = path.join(SOURCES_DIR, entry.name);
+    const stat = await fs.stat(sourceDir).catch(() => null);
+    if (!stat || stat.mtimeMs > limit) continue;
+    freedBytes += await getDirectorySize(sourceDir);
+    await fs.rm(sourceDir, { recursive: true, force: true });
+    deleted += 1;
+  }
+  return { deleted, freedBytes };
+}
+
+async function handleCleanupSources(req, res) {
+  const body = await readJsonBody(req);
+  const result = await cleanupSources(body);
+  sendJson(res, 200, { ok: true, ...result, freedMiB: Number((result.freedBytes / 1024 / 1024).toFixed(2)) });
+}
+
+// Conversion lancée par le serveur lui-même (dossier surveillé) : même chemin
+// qu'une entrée de la file, visible dans l'historique.
+async function createLocalFileJob(filePath, rawFields = {}, meta = {}) {
+  const fields = getFieldsFromJsonBody({ fields: rawFields });
+  const jobId = crypto.randomUUID();
+  const jobDir = path.join(JOBS_DIR, jobId);
+  await fs.mkdir(jobDir, { recursive: true });
+  const inputName = sanitizeFileName(path.basename(filePath));
+  const inputPath = path.join(jobDir, inputName);
+  await fs.copyFile(filePath, inputPath);
+  const startedAt = new Date().toISOString();
+  const job = {
+    id: jobId,
+    status: "queued",
+    ok: false,
+    progress: 1,
+    stage: "queued",
+    message: meta.message || "Fichier recu",
+    inputName,
+    inputPath,
+    sourceType: "file",
+    sourceUrl: null,
+    origin: meta.origin || null,
+    ...getBatchMetadata({
+      ...fields,
+      queueName: fields.queueName || path.parse(filePath).name,
+      batchName: meta.batchName || null,
+      batchStartedAt: startedAt
+    }),
+    jobDir,
+    targetMiB: normalizeTargetMiB(fields.targetMiB),
+    outputFormat: normalizeOutputFormat(fields.outputFormat),
+    engine: fields.engine || "auto",
+    enhancement: fields.enhancement || "off",
+    currentAttempt: 0,
+    totalAttempts: 0,
+    durationSeconds: null,
+    attempts: [],
+    selected: null,
+    downloadUrl: null,
+    outputName: null,
+    error: null,
+    tools: null,
+    fields: { ...fields, queueName: fields.queueName || path.parse(filePath).name },
+    startedAt,
+    updatedAt: startedAt,
+    completedAt: null
+  };
+  jobs.set(jobId, job);
+  await writeJobManifest(job);
+  try {
+    await runJob(job);
+  } catch (error) {
+    updateJob(job, {
+      status: "error",
+      progress: 100,
+      stage: "error",
+      message: "Conversion arretee",
+      error: error.message || "Erreur inconnue.",
+      completedAt: new Date().toISOString()
+    });
+    await writeJobManifest(job);
+    throw error;
+  }
+  return job;
+}
+
+const folderWatcher = new FolderWatcher({
+  statePath: WATCH_FILE,
+  convert: async (filePath, fields) => {
+    const job = await createLocalFileJob(filePath, fields, {
+      batchName: "Dossier surveille",
+      message: "Depose dans le dossier surveille",
+      origin: { app: "watch-folder" }
+    });
+    return { id: job.id, message: job.luma?.message || job.message };
+  }
+});
+
+async function handleGetWatch(_req, res) {
+  sendJson(res, 200, { ok: true, watch: folderWatcher.publicState() });
+}
+
+async function handleSaveWatch(req, res) {
+  const body = await readJsonBody(req);
+  const watch = await folderWatcher.configure({
+    enabled: body.enabled === true,
+    folder: body.folder,
+    fields: body.fields && typeof body.fields === "object" ? body.fields : undefined
+  });
+  sendJson(res, 200, { ok: true, watch });
+}
+
 async function requestHandler(req, res) {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
@@ -1932,6 +2220,48 @@ async function requestHandler(req, res) {
 
     if (req.method === "POST" && url.pathname === "/api/search/tiktok") {
       await handleTikTokSearch(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/inbox/file") {
+      await handleAddFileToInbox(req, res);
+      return;
+    }
+
+    const inboxSourceMatch = url.pathname.match(/^\/api\/sources\/inbox\/([\w-]+)$/);
+    if (req.method === "POST" && inboxSourceMatch) {
+      await handleCreateInboxSource(req, res, inboxSourceMatch[1]);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/luma/status") {
+      await handleLumaStatus(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/storage") {
+      await handleStorage(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/sources/cleanup") {
+      await handleCleanupSources(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/watch") {
+      await handleGetWatch(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/watch") {
+      await handleSaveWatch(req, res);
+      return;
+    }
+
+    const deleteJobMatch = url.pathname.match(/^\/api\/jobs\/([\w-]+)$/);
+    if (req.method === "DELETE" && deleteJobMatch) {
+      await handleDeleteJob(req, res, deleteJobMatch[1]);
       return;
     }
 
@@ -2011,6 +2341,7 @@ async function requestHandler(req, res) {
 async function main() {
   await fs.mkdir(JOBS_DIR, { recursive: true });
   await fs.mkdir(SOURCES_DIR, { recursive: true });
+  await folderWatcher.load();
   const server = http.createServer(requestHandler);
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Kraken GIF Optimizer: http://localhost:${PORT}`);
@@ -2025,6 +2356,14 @@ if (require.main === module) {
 }
 
 module.exports = {
+  buildEncodeOptions,
+  cleanupSources,
+  createLocalFileJob,
+  folderWatcher,
+  getFieldsFromJsonBody,
+  lumaContext,
+  normalizeInboxFile,
+  resultMessage,
   matchesTikTokDuration,
   findCachedTikTokVideos,
   buildTikTokDownloadArgs,

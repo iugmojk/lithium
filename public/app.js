@@ -103,8 +103,41 @@ const resultStats = document.querySelector("#resultStats");
 const optimizeMoreButton = document.querySelector("#optimizeMoreButton");
 const addToLumaButton = document.querySelector("#addToLumaButton");
 const presetButtons = document.querySelectorAll("[data-preset]");
+const lumaStatus = document.querySelector("#lumaStatus");
+const lumaStatusText = document.querySelector("#lumaStatusText");
+const sceneToLumaButton = document.querySelector("#sceneToLumaButton");
+const showOnKrakenButton = document.querySelector("#showOnKrakenButton");
+const videoPanel = document.querySelector("#videoPanel");
+const videoEstimate = document.querySelector("#videoEstimate");
+const studioSettings = document.querySelector("#studioSettings");
+const studioSummary = document.querySelector("#studioSummary");
+const crossfadeField = document.querySelector("#crossfadeField");
+const barsCropInput = document.querySelector("#barsCrop");
+const detectBarsButton = document.querySelector("#detectBarsButton");
+const clearBarsButton = document.querySelector("#clearBarsButton");
+const barsStatus = document.querySelector("#barsStatus");
+const findLoopButton = document.querySelector("#findLoopButton");
+const loopStatus = document.querySelector("#loopStatus");
+const loopSuggestions = document.querySelector("#loopSuggestions");
+const resetStudioButton = document.querySelector("#resetStudioButton");
+const krakenCanvas = document.querySelector("#krakenCanvas");
+const cadenceLabel = document.querySelector("#cadenceLabel");
+const customProfiles = document.querySelector("#customProfiles");
+const saveProfileButton = document.querySelector("#saveProfileButton");
+const historySearch = document.querySelector("#historySearch");
+const historyFilter = document.querySelector("#historyFilter");
+const cleanupSourcesButton = document.querySelector("#cleanupSourcesButton");
+const storageLine = document.querySelector("#storageLine");
+const watchFolderInput = document.querySelector("#watchFolderInput");
+const watchStartButton = document.querySelector("#watchStartButton");
+const watchStopButton = document.querySelector("#watchStopButton");
+const watchMessage = document.querySelector("#watchMessage");
+const watchEvents = document.querySelector("#watchEvents");
+const watchBadge = document.querySelector("#watchBadge");
+const Studio = window.KGOStudio;
+const CUSTOM_PROFILES_KEY = "kgo-custom-profiles-v1";
 
-const APP_VERSION = "2026-09-30-luma-mp4";
+const APP_VERSION = "2026-10-12-kgo-1.0";
 const QUEUE_STORAGE_KEY = "kraken-queue-v2";
 const QUEUE_SEQUENCE_KEY = "kraken-queue-sequence-v1";
 const AUDIO_STORAGE_KEY = "kraken-audio-v1";
@@ -135,6 +168,9 @@ let queueSequence = readStoredQueueSequence();
 let queueDatabasePromise = null;
 const expandedHistoryBatches = new Set();
 const lumaImportStates = new Map();
+let lastHistoryItems = [];
+let lumaAvailable = false;
+let krakenPlayer = null;
 
 function clampNumber(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -495,7 +531,8 @@ function getDefaultItemSettings() {
     enhancement: "off",
     aiModel: "realesrgan",
     outputFormat: "gif",
-    exportLabel: ""
+    exportLabel: "",
+    ...Studio.defaults()
   };
 }
 
@@ -530,9 +567,14 @@ function getCurrentEditorSettings() {
     maxFps: maxFps.value,
     enhancement: getCheckedValue("enhancement", isLumaProfile(activeProfileName) ? "anime-ai" : "off"),
     aiModel: aiModelSelect.value,
-    outputFormat: getCheckedValue("outputFormat", "gif") === "luma-mp4" ? "luma-mp4" : "gif",
-    exportLabel: exportLabelInput?.value || ""
+    outputFormat: normalizeFormatValue(getCheckedValue("outputFormat", "gif")),
+    exportLabel: exportLabelInput?.value || "",
+    ...Studio.readFields(form)
   };
+}
+
+function normalizeFormatValue(value) {
+  return value === "luma-mp4" || value === "video" ? value : "gif";
 }
 
 // Settings another source may inherit (new entries, "Même mode pour tous"): the
@@ -617,6 +659,40 @@ const PRESETS = {
     maxFps: "60",
     enhancement: "anime-ai",
     allowScaleDown: false
+  },
+  // Sorties vidéo : pour garder, partager ou publier, pas seulement pour le Kraken.
+  videoHd: {
+    outputFormat: "video",
+    targetMiB: "60",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "off",
+    allowScaleDown: false,
+    video: { videoCodec: "h264", videoFrame: "original", videoSize: "1080", videoQuality: "high", videoTargetMiB: "", videoAudio: "keep" }
+  },
+  share25: {
+    outputFormat: "video",
+    targetMiB: "60",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "off",
+    allowScaleDown: false,
+    video: { videoCodec: "h264", videoFrame: "original", videoSize: "720", videoQuality: "balanced", videoTargetMiB: "25", videoAudio: "keep" }
+  },
+  webmLight: {
+    outputFormat: "video",
+    targetMiB: "60",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "off",
+    allowScaleDown: false,
+    video: { videoCodec: "vp9", videoFrame: "original", videoSize: "720", videoQuality: "balanced", videoTargetMiB: "", videoAudio: "remove" }
   }
 };
 
@@ -629,7 +705,7 @@ function itemRequiresAnimeAi(item) {
 }
 
 function renderProfileSelection(name = null) {
-  for (const button of presetButtons) {
+  for (const button of document.querySelectorAll(".profile-button[data-preset]")) {
     const active = Boolean(name && button.dataset.preset === name);
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
@@ -643,6 +719,10 @@ function clearActiveProfile() {
 }
 
 function applyPreset(name) {
+  if (String(name).startsWith("custom:")) {
+    applyCustomProfile(name);
+    return;
+  }
   const preset = PRESETS[name];
   if (!preset) return;
 
@@ -655,9 +735,11 @@ function applyPreset(name) {
   setRadioValue("enhancement", preset.enhancement);
   setRadioValue("outputFormat", preset.outputFormat || "gif");
   setCheckboxValue("allowScaleDown", false);
+  if (preset.video) Studio.writeFields(form, { ...Studio.readFields(form), ...preset.video });
   maxFps.value = preset.maxFps;
   updateFpsOutput();
   updateEnhancementUi();
+  updateFormatUi();
   updateCropPreview();
   updateEstimate();
   if (advancedSettings) advancedSettings.open = false;
@@ -668,12 +750,14 @@ function applyPreset(name) {
 // Limite d'import de Luma pour une video (media_frames.VIDEO_MAX_SECONDS).
 const LUMA_MP4_MAX_SECONDS = 120;
 
+// Résultat vidéo (MP4 pour Luma ou sortie vidéo) : aperçu <video>, pas <img>.
 function isMp4Url(url) {
-  return /\.mp4(?:[?#]|$)/i.test(String(url || ""));
+  return /\.(mp4|webm|mkv|mov)(?:[?#]|$)/i.test(String(url || ""));
 }
 
 function outputLabel(item) {
-  return isMp4Url(item?.outputName || item?.downloadUrl) ? "MP4" : "GIF";
+  const match = String(item?.outputName || item?.downloadUrl || "").match(/\.(mp4|webm|mkv|mov|gif)(?:[?#]|$)/i);
+  return match ? match[1].toUpperCase() : "GIF";
 }
 
 function getMaxFpsValue() {
@@ -686,7 +770,9 @@ function updateFpsOutput() {
 
 function applyEditorSettings(settings) {
   const next = { ...getDefaultItemSettings(), ...(settings || {}) };
-  activeProfileName = PRESETS[next.profile] ? next.profile : null;
+  activeProfileName = PRESETS[next.profile] || String(next.profile || "").startsWith("custom:")
+    ? next.profile
+    : null;
   renderProfileSelection(activeProfileName);
   setRadioValue("targetMiB", next.targetMiB || "60");
   setRadioValue("priority", next.priority || "quality");
@@ -703,8 +789,11 @@ function applyEditorSettings(settings) {
   setRadioValue("fitMode", next.fitMode === "contain" ? "contain" : "cover");
   setRadioValue("enhancement", next.enhancement || "off");
   aiModelSelect.value = next.aiModel === "apisr" ? "apisr" : "realesrgan";
-  setRadioValue("outputFormat", next.outputFormat === "luma-mp4" ? "luma-mp4" : "gif");
+  setRadioValue("outputFormat", normalizeFormatValue(next.outputFormat));
+  Studio.writeFields(form, next);
   updateEnhancementUi();
+  updateStudioUi();
+  updateFormatUi();
   updateCropPreview();
 }
 
@@ -919,10 +1008,14 @@ function setPreviewMode(mode) {
 
   if (nextMode === "gif") {
     const finalIsVideo = isMp4Url(currentGifUrl);
+    const useKraken = !finalIsVideo && Studio.KrakenPlayer.supported;
     videoPreview.hidden = true;
-    gifPreview.hidden = finalIsVideo;
+    gifPreview.hidden = finalIsVideo || useKraken;
+    krakenCanvas.hidden = !useKraken;
     mp4Preview.hidden = !finalIsVideo;
     if (finalIsVideo) mp4Preview.play().catch(() => {});
+    if (useKraken) playOnKrakenCanvas(currentGifUrl);
+    else stopKrakenCanvas();
     screenPlaceholder.hidden = true;
     videoPreview.pause();
     setPreviewSourceLabel(currentGifLabel || currentVideoLabel);
@@ -934,6 +1027,7 @@ function setPreviewMode(mode) {
   gifPreview.hidden = true;
   mp4Preview.hidden = true;
   mp4Preview.pause();
+  stopKrakenCanvas();
   setPreviewSourceLabel(currentVideoLabel);
   if (videoPreview.src) {
     videoPreview.hidden = false;
@@ -1433,13 +1527,14 @@ function updateButtonState() {
   const queueDisabled = isBusy || !toolsReady || hasLoading || !runnableItems.length ||
     (needsYtdlp && !currentTools.ytdlp) || missingAnimeAi;
   convertButton.disabled = queueDisabled;
+  const format = normalizeFormatValue(getCheckedValue("outputFormat", "gif"));
   convertButton.textContent = runnableItems.length > 1
     ? `Convertir la file (${runnableItems.length})`
-    : "Générer le GIF";
+    : format === "video" ? "Générer la vidéo" : format === "luma-mp4" ? "Générer le MP4 pour Luma" : "Générer le GIF";
   if (convertQueueButton) {
     convertQueueButton.disabled = queueDisabled;
     convertQueueButton.textContent = runnableItems.length > 1
-      ? `Convertir ${runnableItems.length} GIFs`
+      ? `Convertir ${runnableItems.length} entrées`
       : "Convertir la file";
   }
   if (pauseQueueButton) {
@@ -1486,6 +1581,24 @@ function updateEstimate() {
   }
 
   const frames = Math.round(duration * fps);
+  if (getCheckedValue("outputFormat", "gif") === "video") {
+    const settings = Studio.readFields(form);
+    const target = Number(settings.videoTargetMiB || 0);
+    const played = duration / Number(settings.speed || 1) * (settings.loopMode === "pingpong" ? 2 : 1);
+    const bitrate = target > 0
+      ? Math.floor(target * 1024 * 1024 * 8 * 0.97 / played / 1000) - (settings.videoAudio === "keep" ? 160 : 0)
+      : null;
+    const tooSmall = bitrate !== null && bitrate < 120;
+    estimateBadge.className = tooSmall ? "hard" : bitrate !== null && bitrate < 900 ? "warn" : "good";
+    estimateBadge.textContent = tooSmall ? "Cible trop petite" : bitrate !== null ? `${bitrate} kb/s` : "Qualité constante";
+    if (videoEstimate) videoEstimate.textContent = estimateBadge.textContent;
+    estimatePanel.textContent = tooSmall
+      ? `${formatSeconds(played)} joués : ${target} MiB ne suffisent pas. Augmente la taille cible ou raccourcis l'extrait.`
+      : bitrate !== null
+        ? `${formatSeconds(played)} joués à environ ${bitrate} kb/s pour tenir ${target} MiB (deux passes).`
+        : `${formatSeconds(played)} joués, qualité constante : la taille dépend de l'image.`;
+    return;
+  }
   if (getCheckedValue("outputFormat", "gif") === "luma-mp4") {
     const tooLong = duration > LUMA_MP4_MAX_SECONDS;
     estimateBadge.className = tooLong ? "hard" : "good";
@@ -1549,7 +1662,9 @@ function updateCropPreview() {
 
   videoPreview.style.objectFit = contain ? "contain" : "cover";
   videoPreview.style.objectPosition = contain ? "50% 50%" : `${(x + 100) / 2}% ${(y + 100) / 2}%`;
-  videoPreview.style.transform = contain ? "none" : `scale(${zoom})`;
+  const studioTransform = videoPreview.dataset.studioTransform || "";
+  videoPreview.style.transform = [studioTransform, contain ? "" : `scale(${zoom})`]
+    .filter(Boolean).join(" ") || "none";
   videoPreview.style.transformOrigin = "center";
 }
 
@@ -1719,8 +1834,28 @@ async function loadHistory() {
   }
 }
 
-function renderHistory(items) {
-  historyTitle.textContent = `${items.length} conversion${items.length > 1 ? "s" : ""}`;
+function historyMatches(item) {
+  const query = (historySearch?.value || "").trim().toLowerCase();
+  const filter = historyFilter?.value || "all";
+  if (query) {
+    const haystack = [item.outputName, item.queueName, item.inputName, item.accountName, item.batchName]
+      .filter(Boolean).join(" ").toLowerCase();
+    if (!haystack.includes(query)) return false;
+  }
+  if (filter === "error") return item.status === "error";
+  if (filter === "luma") return item.luma?.status === "ok";
+  if (filter === "gif") return /\.gif$/i.test(item.outputName || "");
+  if (filter === "luma-mp4") return item.outputFormat === "luma-mp4";
+  if (filter === "video") return item.outputFormat === "video";
+  return true;
+}
+
+function renderHistory(allItems) {
+  lastHistoryItems = allItems;
+  const items = allItems.filter(historyMatches);
+  historyTitle.textContent = items.length === allItems.length
+    ? `${items.length} conversion${items.length > 1 ? "s" : ""}`
+    : `${items.length} / ${allItems.length} conversions`;
   historyList.innerHTML = "";
 
   if (!items.length) {
@@ -1795,6 +1930,10 @@ function renderHistory(items) {
 }
 
 function renderHistoryItem(item) {
+    if (item.luma?.status === "ok" && !lumaImportStates.has(item.id)) {
+      lumaImportStates.set(item.id, { status: "success", message: item.luma.message || "Déjà dans Luma." });
+    }
+    const isGif = /\.gif$/i.test(item.outputName || "");
     const row = document.createElement("div");
     row.className = `history-item ${item.id === historyPreviewJobId ? "previewing" : ""}`;
     row.dataset.jobId = item.id;
@@ -1805,7 +1944,8 @@ function renderHistoryItem(item) {
     title.textContent = `${itemNumber}${getDisplayName(item)}`;
     const meta = document.createElement("small");
     const selected = item.selected || {};
-    const score = item.status === "complete" ? computeQualityScore(item) : null;
+    // Le score et la cible en MiB ne concernent que les GIF.
+    const score = item.status === "complete" && isGif ? computeQualityScore(item) : null;
     const bits = [
       item.outputName || getFileLabel(item),
       item.completedAt ? formatDateTime(item.completedAt) : formatDateTime(item.updatedAt),
@@ -1813,7 +1953,7 @@ function renderHistoryItem(item) {
       score ? `score ${score}/100` : null,
       selected.mib ? `${selected.mib} MiB` : null,
       selected.fps ? `${selected.fps} FPS` : null,
-      item.targetMiB ? `${item.targetMiB} MiB cible` : null
+      isGif && item.targetMiB ? `${item.targetMiB} MiB cible` : null
     ].filter(Boolean);
     meta.textContent = bits.join(" - ");
     text.append(title, meta);
@@ -1839,7 +1979,7 @@ function renderHistoryItem(item) {
       link.className = "history-link";
       link.href = item.downloadUrl;
       link.download = "";
-      link.textContent = "GIF";
+      link.textContent = outputLabel(item);
       actions.appendChild(link);
 
       const lumaButton = document.createElement("button");
@@ -1849,6 +1989,22 @@ function renderHistoryItem(item) {
       applyLumaButtonState(lumaButton, item.id);
       lumaButton.addEventListener("click", () => addJobToLuma(item.id));
       actions.appendChild(lumaButton);
+    }
+    if (item.luma?.status === "error") {
+      const warning = document.createElement("small");
+      warning.className = "history-luma-error";
+      warning.textContent = `Luma : ${item.luma.message}`;
+      text.appendChild(warning);
+    }
+    if (item.status !== "running" && item.status !== "queued") {
+      const remove = document.createElement("button");
+      remove.className = "history-delete";
+      remove.type = "button";
+      remove.title = "Supprimer cette conversion et ses fichiers";
+      remove.setAttribute("aria-label", "Supprimer cette conversion");
+      remove.textContent = "×";
+      remove.addEventListener("click", () => deleteHistoryJob(item));
+      actions.appendChild(remove);
     }
 
     row.append(text, actions);
@@ -1876,14 +2032,20 @@ function refreshLumaButtons(jobId) {
   }
 }
 
-async function addJobToLuma(jobId) {
+async function addJobToLuma(jobId, mode = "add") {
   if (!jobId || lumaImportStates.get(jobId)?.status === "pending") return;
-  lumaImportStates.set(jobId, { status: "pending", message: "Luma prépare le média…" });
+  if (mode !== "add" && lumaImportStates.get(jobId)?.status === "success") lumaImportStates.delete(jobId);
+  lumaImportStates.set(jobId, {
+    status: "pending",
+    message: mode === "add" ? "Luma prépare le média…" : "Luma prépare le média et la scène…"
+  });
   refreshLumaButtons(jobId);
+  runState.textContent = mode === "show" ? "Envoi à Luma et affichage sur le Kraken…" : "Envoi à Luma…";
   try {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/luma`, {
       method: "POST",
-      headers: { "content-type": "application/json" }
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode })
     });
     const payload = await readJsonResponse(response, "Import Luma indisponible.");
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Luma a refusé le GIF.");
@@ -1891,11 +2053,13 @@ async function addJobToLuma(jobId) {
       status: "success",
       message: payload.message || "GIF ajouté aux médias Luma."
     });
+    runState.textContent = payload.message || "Ajouté à Luma.";
   } catch (error) {
     lumaImportStates.set(jobId, {
       status: "error",
       message: error.message || "Import Luma impossible."
     });
+    runState.textContent = error.message || "Import Luma impossible.";
   }
   refreshLumaButtons(jobId);
 }
@@ -2041,7 +2205,7 @@ function selectQueueItem(itemOrId) {
 
 function addFiles(files) {
   const videos = Array.from(files || []).filter((file) => {
-    return file.type.startsWith("video/") || /\.mp4$/i.test(file.name);
+    return file.type.startsWith("video/") || /\.(mp4|m4v|mov|webm|mkv)$/i.test(file.name);
   });
   const settings = getInheritableEditorSettings();
 
@@ -2145,6 +2309,11 @@ async function loadKuroInbox() {
     if (!response.ok) throw new Error(payload.error || "Boîte d’entrée Kuro indisponible.");
     const knownInboxIds = new Set(queue.map((item) => item.inboxId).filter(Boolean));
     for (const entry of payload.items || []) {
+      if (entry?.id && entry.path && !knownInboxIds.has(entry.id)) {
+        knownInboxIds.add(entry.id);
+        await addInboxFile(entry);
+        continue;
+      }
       if (!entry?.id || !isTikTokUrl(entry.url) || knownInboxIds.has(entry.id)) continue;
       const item = {
         id: makeId(),
@@ -2391,7 +2560,7 @@ function renderQueue() {
 
     const thumb = document.createElement("div");
     thumb.className = "queue-thumb";
-    thumb.textContent = item.downloadUrl ? outputLabel(item) : item.sourceType === "tiktok" ? "TT" : "MP4";
+    thumb.textContent = item.downloadUrl ? outputLabel(item) : item.sourceType === "tiktok" ? "TT" : item.sourceType === "luma" ? "LU" : "MP4";
 
     const text = document.createElement("div");
     text.className = "queue-main";
@@ -3039,21 +3208,37 @@ function renderJob(job) {
 
   if (job.status === "complete" && job.downloadUrl) {
     const selected = job.selected || {};
-    const isMp4 = selected.format === "mp4";
-    resultTitle.textContent = isMp4 ? "MP4 pour Luma pret" : job.ok ? "GIF pret" : "Meilleur essai disponible";
-    const engine = isMp4 ? "H.264" : selected.engine === "gifski" ? "gifski" : "FFmpeg";
-    const quality = isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualite ${selected.quality}` : "";
+    const isVideo = Boolean(selected.codecLabel);
+    const isMp4 = selected.format === "mp4" && !isVideo;
+    resultTitle.textContent = isVideo
+      ? (job.ok ? `Vidéo ${selected.codecLabel} prête` : `Vidéo ${selected.codecLabel} au-dessus de la cible`)
+      : isMp4 ? "MP4 pour Luma pret" : job.ok ? "GIF pret" : "Meilleur essai disponible";
+    const engine = isVideo ? selected.codecLabel : isMp4 ? "H.264" : selected.engine === "gifski" ? "gifski" : "FFmpeg";
+    const quality = isVideo
+      ? (selected.bitrateKbps ? ` - ${selected.bitrateKbps} kb/s` : ` - CRF ${selected.crf}`) + (selected.audio ? " - son" : "")
+      : isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualite ${selected.quality}` : "";
     const enhancement = selected.enhancement === "anime-ai"
       ? (selected.aiModel === "apisr" ? " - APISR ×2" : " - Real-ESRGAN")
       : selected.enhancement === "clean"
         ? " - Nettoyage"
         : "";
     const outputName = job.outputName ? `${job.outputName} - ` : "";
-    resultMeta.textContent = `${outputName}${selected.mib} MiB - ${selected.size}px - ${selected.fps} FPS - ${engine}${quality}${enhancement}`;
+    const sizeText = typeof selected.size === "number" ? `${selected.size}px` : selected.size;
+    resultMeta.textContent = `${outputName}${selected.mib} MiB - ${sizeText} - ${selected.fps} FPS - ${engine}${quality}${enhancement}`;
     downloadLink.href = job.downloadUrl;
     downloadLink.download = job.outputName || "";
     addToLumaButton.hidden = false;
     addToLumaButton.dataset.lumaImport = job.id;
+    sceneToLumaButton.hidden = false;
+    sceneToLumaButton.dataset.lumaJob = job.id;
+    showOnKrakenButton.hidden = false;
+    showOnKrakenButton.dataset.lumaJob = job.id;
+    if (job.luma?.status === "ok") {
+      lumaImportStates.set(job.id, { status: "success", message: job.luma.message });
+      runState.textContent = job.luma.message;
+    } else if (job.luma?.status === "error") {
+      runState.textContent = `Conversion terminée, mais Luma : ${job.luma.message}`;
+    }
     applyLumaButtonState(addToLumaButton, job.id);
     renderResultStats(job);
     showFinalGif(job.downloadUrl);
@@ -3156,7 +3341,7 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...") {
       markSteps("upload");
 
       try {
-        const job = item.sourceType === "tiktok"
+        const job = item.sourceType !== "file"
           ? await createSourceJob(item, index + 1, runnableQueue.length, batch)
           : await createJob(buildJobFormData(item.file, item, batch, index + 1, runnableQueue.length), item, index + 1, runnableQueue.length);
         mergeJobIntoQueueItem(item, job);
@@ -3213,8 +3398,9 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...") {
 
   queuePaused = false;
   releaseQueuePause();
-  setBusy(false, `${done}/${runnableQueue.length} GIF${done > 1 ? "s" : ""} pret${done > 1 ? "s" : ""}`);
+  setBusy(false, `${done}/${runnableQueue.length} conversion${done > 1 ? "s" : ""} prête${done > 1 ? "s" : ""}`);
   await loadHistory();
+  loadStorage();
 }
 
 async function optimizeActiveItemMore() {
@@ -3290,3 +3476,481 @@ restoreQueue().finally(() => {
   setTimeout(loadKuroInbox, 1800);
 });
 
+
+
+// ------------------------------------------------------------- KGO 1.0
+
+function updateFormatUi() {
+  const format = normalizeFormatValue(getCheckedValue("outputFormat", "gif"));
+  if (videoPanel) videoPanel.hidden = format !== "video";
+  updateButtonState();
+  updateEstimate();
+}
+
+function updateStudioUi() {
+  const settings = Studio.readFields(form);
+  for (const output of document.querySelectorAll("[data-studio-output]")) {
+    const name = output.dataset.studioOutput;
+    const value = Number(settings[name] || 0);
+    output.textContent = name === "crossfade"
+      ? `${value.toFixed(1).replace(".", ",")} s`
+      : `${value > 0 && name !== "sharpen" ? "+" : ""}${value}`;
+  }
+  if (crossfadeField) crossfadeField.hidden = settings.loopMode !== "crossfade";
+  const bits = [];
+  if (Number(settings.speed) !== 1) bits.push(`×${String(settings.speed).replace(".", ",")}`);
+  if (Number(settings.brightness) || Number(settings.contrast) || Number(settings.saturation)) bits.push("couleurs");
+  if (Number(settings.sharpen)) bits.push("netteté");
+  if (Number(settings.rotate)) bits.push(`${settings.rotate}°`);
+  if (settings.flipH === "true" || settings.flipV === "true") bits.push("miroir");
+  if (settings.barsCrop) bits.push("sans bandes");
+  if (settings.loopMode === "pingpong") bits.push("aller-retour");
+  if (settings.loopMode === "crossfade") bits.push("fondu");
+  if (studioSummary) {
+    studioSummary.textContent = bits.length ? `Actif : ${bits.join(" · ")}` : "Vitesse, couleurs, orientation, bandes noires, boucle";
+  }
+  studioSettings?.classList.toggle("active", bits.length > 0);
+  if (barsStatus) {
+    barsStatus.textContent = settings.barsCrop ? "Bandes noires retirées (recadrage appliqué)." : "Aucune bande retirée.";
+  }
+  if (clearBarsButton) clearBarsButton.hidden = !settings.barsCrop;
+  const transforms = [];
+  if (Number(settings.rotate)) transforms.push(`rotate(${settings.rotate}deg)`);
+  if (settings.flipH === "true") transforms.push("scaleX(-1)");
+  if (settings.flipV === "true") transforms.push("scaleY(-1)");
+  videoPreview.dataset.studioTransform = transforms.join(" ");
+  Studio.applyPreviewEffects(videoPreview, settings);
+  updateCropPreview();
+}
+
+function onStudioChanged() {
+  updateStudioUi();
+  saveActiveItemSettings();
+  updateEstimate();
+}
+
+for (const input of form.querySelectorAll("#studioSettings input, #studioSettings select, #videoPanel input, #videoPanel select, #afterConvert")) {
+  input.addEventListener("input", onStudioChanged);
+  input.addEventListener("change", onStudioChanged);
+}
+for (const input of form.querySelectorAll('input[name="outputFormat"]')) {
+  input.addEventListener("change", () => {
+    clearActiveProfile();
+    updateFormatUi();
+    saveActiveItemSettings();
+  });
+}
+
+resetStudioButton?.addEventListener("click", () => {
+  const defaults = Studio.defaults();
+  const current = Studio.readFields(form);
+  Studio.writeFields(form, {
+    ...current,
+    speed: defaults.speed, brightness: defaults.brightness, contrast: defaults.contrast,
+    saturation: defaults.saturation, sharpen: defaults.sharpen, flipH: "", flipV: "",
+    rotate: defaults.rotate, barsCrop: "", loopMode: "normal", crossfade: defaults.crossfade
+  });
+  loopSuggestions.innerHTML = "";
+  loopStatus.textContent = "";
+  onStudioChanged();
+});
+
+function currentSourceUrl() {
+  return videoPreview.currentSrc || videoPreview.src || "";
+}
+
+detectBarsButton?.addEventListener("click", async () => {
+  const src = currentSourceUrl();
+  if (!src) {
+    barsStatus.textContent = "Choisis d'abord une source.";
+    return;
+  }
+  detectBarsButton.disabled = true;
+  barsStatus.textContent = "Recherche des bandes noires…";
+  try {
+    const bounds = getSelectionBounds();
+    const crop = await Studio.detectBars(src, bounds.start, bounds.end || currentDuration || 1);
+    barsCropInput.value = crop || "";
+    onStudioChanged();
+    if (!crop) barsStatus.textContent = "Aucune bande noire trouvée.";
+  } catch (error) {
+    barsStatus.textContent = error.message || "Détection impossible.";
+  } finally {
+    detectBarsButton.disabled = false;
+  }
+});
+
+clearBarsButton?.addEventListener("click", () => {
+  barsCropInput.value = "";
+  onStudioChanged();
+});
+
+findLoopButton?.addEventListener("click", async () => {
+  const src = currentSourceUrl();
+  if (!src) {
+    loopStatus.textContent = "Choisis d'abord une source.";
+    return;
+  }
+  findLoopButton.disabled = true;
+  loopSuggestions.innerHTML = "";
+  loopStatus.textContent = "Analyse…";
+  try {
+    const bounds = getSelectionBounds();
+    const loops = await Studio.findLoops(src, bounds.start, bounds.end || currentDuration || 0, (percent) => {
+      loopStatus.textContent = `Analyse ${percent} %`;
+    });
+    loopStatus.textContent = loops.length ? "Choisis une boucle :" : "Aucune boucle propre trouvée.";
+    for (const loop of loops) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "loop-chip";
+      chip.textContent = `${formatTimelineTime(loop.start)} → ${formatTimelineTime(loop.end)} · ${loop.similarity} %`;
+      chip.title = "Applique ce début et cette fin à l'extrait";
+      chip.addEventListener("click", () => {
+        startTimeInput.value = loop.start.toFixed(2);
+        endTimeInput.value = loop.end.toFixed(2);
+        syncTimelineFromInputs();
+        seekPreview(loop.start);
+        saveActiveItemSettings();
+        updateEstimate();
+        for (const other of loopSuggestions.querySelectorAll(".loop-chip")) other.classList.toggle("active", other === chip);
+      });
+      loopSuggestions.appendChild(chip);
+    }
+  } catch (error) {
+    loopStatus.textContent = error.message || "Analyse impossible.";
+  } finally {
+    findLoopButton.disabled = false;
+  }
+});
+
+// Lecteur fidèle : les délais réels du GIF, comme sur l'écran du Kraken.
+function playOnKrakenCanvas(url) {
+  if (!url || !Studio.KrakenPlayer.supported) return;
+  if (!krakenPlayer) {
+    krakenPlayer = new Studio.KrakenPlayer(krakenCanvas, (stats) => {
+      cadenceLabel.hidden = false;
+      cadenceLabel.textContent = `Cadence réelle ${stats.measuredFps} i/s` +
+        (stats.nominalFps ? ` · prévue ${stats.nominalFps} i/s` : "") +
+        (stats.shortestMs ? ` · délai mini ${stats.shortestMs} ms` : "");
+    });
+  }
+  cadenceLabel.hidden = false;
+  cadenceLabel.textContent = "Lecture fidèle au Kraken…";
+  krakenPlayer.play(url).catch(() => {
+    krakenCanvas.hidden = true;
+    gifPreview.hidden = false;
+    cadenceLabel.hidden = true;
+  });
+}
+
+function stopKrakenCanvas() {
+  if (krakenPlayer) krakenPlayer.stop();
+  if (krakenCanvas) krakenCanvas.hidden = true;
+  if (cadenceLabel) cadenceLabel.hidden = true;
+}
+
+// ----------------------------------------------------------- Luma
+
+async function refreshLumaStatus() {
+  try {
+    const response = await fetch("/api/luma/status", { cache: "no-store" });
+    const payload = await readJsonResponse(response, "État de Luma indisponible.");
+    const luma = payload.luma || { available: false };
+    lumaAvailable = Boolean(luma.available);
+    lumaStatus.classList.toggle("online", lumaAvailable);
+    lumaStatusText.textContent = lumaAvailable
+      ? `Luma${luma.mode ? ` · ${luma.mode}` : ""}${luma.activeProfile ? ` · ${luma.activeProfile.name}` : ""}`
+      : "Luma fermé";
+    lumaStatus.title = lumaAvailable
+      ? `Luma ${luma.version || ""} joignable sur 127.0.0.1:43129`
+      : "Luma n'est pas lancé : ouvre-le pour lui envoyer un résultat.";
+  } catch {
+    lumaAvailable = false;
+    lumaStatus.classList.remove("online");
+    lumaStatusText.textContent = "Luma : état inconnu";
+  }
+}
+
+sceneToLumaButton?.addEventListener("click", () => addJobToLuma(sceneToLumaButton.dataset.lumaJob, "scene"));
+showOnKrakenButton?.addEventListener("click", () => addJobToLuma(showOnKrakenButton.dataset.lumaJob, "show"));
+
+// Fichier déposé par Luma (« Vers KGO ») : copié dans les sources de KGO.
+async function addInboxFile(entry) {
+  const item = {
+    id: makeId(),
+    queueNumber: allocateQueueNumber(),
+    inboxId: entry.id,
+    sourceType: "luma",
+    queueName: entry.name || "Luma",
+    name: `${entry.name || "Média"} · ${entry.origin === "luma" ? "Luma" : "fichier"}`,
+    status: "loading",
+    detail: entry.origin === "luma" ? "Reçu depuis Luma · préparation" : "Fichier reçu · préparation",
+    progress: 5,
+    downloadUrl: null,
+    selected: null,
+    error: null,
+    settings: getInheritableEditorSettings()
+  };
+  queue.push(item);
+  persistQueueState();
+  if (!activeQueueId) selectQueueItem(item);
+  else renderQueue();
+  try {
+    const response = await fetch(`/api/sources/inbox/${encodeURIComponent(entry.id)}`, { method: "POST" });
+    const payload = await readJsonResponse(response, "Préparation de la source impossible.");
+    if (!response.ok || !payload.source) throw new Error(payload.error || "Préparation de la source impossible.");
+    const source = payload.source;
+    updateQueueItem(item, {
+      status: "pending",
+      sourceId: source.id,
+      inputName: source.inputName,
+      videoUrl: source.videoUrl,
+      sizeBytes: source.sizeBytes,
+      detail: `${source.inputName} - ${source.sizeMiB} MiB`,
+      progress: 0
+    });
+    setSourceMessage(`« ${entry.name} » reçu depuis ${entry.origin === "luma" ? "Luma" : "un fichier local"}.`, "ok");
+    await fetch(`/api/inbox/${encodeURIComponent(entry.id)}`, { method: "DELETE" });
+    item.inboxId = "";
+    persistQueueState();
+    if (activeQueueId === item.id) selectQueueItem(item.id);
+  } catch (error) {
+    updateQueueItem(item, {
+      status: "source-error",
+      detail: error.message || "Erreur de préparation",
+      progress: 100,
+      error: error.message || "Erreur"
+    });
+  } finally {
+    updateButtonState();
+  }
+}
+
+// ------------------------------------------------- historique et disque
+
+historySearch?.addEventListener("input", () => renderHistory(lastHistoryItems));
+historyFilter?.addEventListener("change", () => renderHistory(lastHistoryItems));
+
+async function loadStorage() {
+  if (!storageLine) return;
+  try {
+    const response = await fetch("/api/storage", { cache: "no-store" });
+    const payload = await readJsonResponse(response, "Espace disque indisponible.");
+    storageLine.textContent = `Sur le disque : conversions ${formatBytes(payload.jobs.bytes)} (${payload.jobs.count}) · sources ${formatBytes(payload.sources.bytes)} (${payload.sources.count})`;
+  } catch {
+    storageLine.textContent = "";
+  }
+}
+
+async function deleteHistoryJob(item) {
+  if (!window.confirm(`Supprimer « ${getDisplayName(item)} » et ses fichiers ?`)) return;
+  const response = await fetch(`/api/jobs/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+  const payload = await readJsonResponse(response, "Suppression impossible.");
+  runState.textContent = response.ok
+    ? `Conversion supprimée · ${payload.freedMiB} MiB libérés.`
+    : payload.error || "Suppression impossible.";
+  if (historyPreviewJobId === item.id) closeHistoryPreview();
+  await loadHistory();
+  loadStorage();
+}
+
+cleanupSourcesButton?.addEventListener("click", async () => {
+  if (!window.confirm("Supprimer les sources téléchargées ou reçues depuis plus de 7 jours ? Celles de la file actuelle sont gardées.")) return;
+  const keep = queue.map((item) => item.sourceId).filter(Boolean);
+  const response = await fetch("/api/sources/cleanup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ olderThanDays: 7, keep })
+  });
+  const payload = await readJsonResponse(response, "Nettoyage impossible.");
+  runState.textContent = response.ok
+    ? `${payload.deleted} source${payload.deleted > 1 ? "s" : ""} supprimée${payload.deleted > 1 ? "s" : ""} · ${payload.freedMiB} MiB libérés.`
+    : payload.error || "Nettoyage impossible.";
+  loadStorage();
+});
+
+// ------------------------------------------------- profils personnels
+
+function readCustomProfiles() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_PROFILES_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((item) => item?.id && item?.name && item?.settings) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomProfiles(profiles) {
+  localStorage.setItem(CUSTOM_PROFILES_KEY, JSON.stringify(profiles.slice(0, 12)));
+}
+
+function renderCustomProfiles() {
+  if (!customProfiles) return;
+  customProfiles.innerHTML = "";
+  for (const profile of readCustomProfiles()) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "custom-profile";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "profile-button custom";
+    button.dataset.preset = `custom:${profile.id}`;
+    const active = activeProfileName === `custom:${profile.id}`;
+    button.setAttribute("aria-pressed", String(active));
+    button.classList.toggle("active", active);
+    const title = document.createElement("strong");
+    title.textContent = profile.name;
+    const detail = document.createElement("span");
+    detail.textContent = profile.summary || "Profil personnel";
+    button.append(title, detail);
+    button.addEventListener("click", () => applyPreset(`custom:${profile.id}`));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "custom-profile-remove";
+    remove.title = `Supprimer le profil « ${profile.name} »`;
+    remove.setAttribute("aria-label", remove.title);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      writeCustomProfiles(readCustomProfiles().filter((item) => item.id !== profile.id));
+      if (activeProfileName === `custom:${profile.id}`) clearActiveProfile();
+      renderCustomProfiles();
+    });
+    wrapper.append(button, remove);
+    customProfiles.appendChild(wrapper);
+  }
+}
+
+function describeSettings(settings) {
+  const format = settings.outputFormat === "video"
+    ? `Vidéo ${String(settings.videoCodec || "h264").toUpperCase()}`
+    : settings.outputFormat === "luma-mp4" ? "MP4 Luma" : `GIF ${settings.targetMiB} MiB`;
+  return [format, Studio.hasStudioWork(settings) ? "atelier" : null].filter(Boolean).join(" · ");
+}
+
+saveProfileButton?.addEventListener("click", () => {
+  const name = (window.prompt("Nom du profil :", "Mon profil") || "").trim().slice(0, 40);
+  if (!name) return;
+  const settings = { ...getInheritableEditorSettings(), barsCrop: "" };
+  delete settings.profile;
+  const profile = { id: makeId(), name, settings, summary: describeSettings(settings) };
+  writeCustomProfiles([profile, ...readCustomProfiles()]);
+  activeProfileName = `custom:${profile.id}`;
+  renderCustomProfiles();
+  renderProfileSelection(activeProfileName);
+  saveActiveItemSettings();
+  runState.textContent = `Profil « ${name} » enregistré.`;
+});
+
+function applyCustomProfile(name) {
+  const profile = readCustomProfiles().find((item) => `custom:${item.id}` === name);
+  if (!profile) return;
+  applyEditorSettings({
+    ...profile.settings,
+    startTime: startTimeInput.value,
+    endTime: endTimeInput.value,
+    barsCrop: barsCropInput.value,
+    profile: name
+  });
+  activeProfileName = name;
+  renderCustomProfiles();
+  saveActiveItemSettings();
+  updateButtonState();
+  updateEstimate();
+}
+
+// --------------------------------------------------- dossier surveillé
+
+function renderWatch(watch) {
+  if (!watch) return;
+  if (document.activeElement !== watchFolderInput) watchFolderInput.value = watch.folder || "";
+  watchBadge.textContent = watch.enabled ? (watch.processing ? `Conversion : ${watch.processing}` : "Surveille") : "Arrêté";
+  watchBadge.className = `pill ${watch.enabled ? "ok" : ""}`;
+  watchStopButton.disabled = !watch.enabled;
+  watchEvents.innerHTML = "";
+  for (const event of watch.events || []) {
+    const row = document.createElement("li");
+    row.className = event.status === "error" ? "error" : "ok";
+    row.textContent = `${formatDateTime(event.at)} · ${event.file} · ${event.message}`;
+    watchEvents.appendChild(row);
+  }
+}
+
+async function loadWatch() {
+  if (!watchBadge) return;
+  try {
+    const response = await fetch("/api/watch", { cache: "no-store" });
+    const payload = await readJsonResponse(response, "Dossier surveillé indisponible.");
+    const previous = watchEvents.firstElementChild?.textContent || "";
+    renderWatch(payload.watch);
+    if (previous && (watchEvents.firstElementChild?.textContent || "") !== previous) {
+      await loadHistory();
+      loadStorage();
+    }
+  } catch {
+    watchBadge.textContent = "Indisponible";
+  }
+}
+
+async function saveWatch(enabled) {
+  watchMessage.textContent = "";
+  const settings = getInheritableEditorSettings();
+  delete settings.profile;
+  const response = await fetch("/api/watch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled, folder: watchFolderInput.value.trim(), fields: enabled ? settings : undefined })
+  });
+  const payload = await readJsonResponse(response, "Réglage impossible.");
+  if (!response.ok) {
+    watchMessage.textContent = payload.error || "Réglage impossible.";
+    watchMessage.className = "error";
+    return;
+  }
+  watchMessage.className = "";
+  watchMessage.textContent = enabled
+    ? `Surveillé avec : ${describeSettings(settings)}${settings.afterConvert !== "none" ? " · puis Luma" : ""}.`
+    : "Surveillance arrêtée.";
+  renderWatch(payload.watch);
+}
+
+watchStartButton?.addEventListener("click", () => saveWatch(true));
+watchStopButton?.addEventListener("click", () => saveWatch(false));
+
+// ----------------------------------------------------- raccourcis clavier
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  const typing = target instanceof HTMLElement &&
+    (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) &&
+    !(target instanceof HTMLInputElement && ["range", "radio", "checkbox"].includes(target.type));
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    if (!convertButton.disabled) form.requestSubmit(convertButton);
+    return;
+  }
+  if (typing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (currentPreviewMode !== "source" || !videoPreview.src) return;
+  if (event.key === " ") {
+    event.preventDefault();
+    playPauseButton.click();
+  } else if (event.key === "i" || event.key === "I") {
+    markStartButton.click();
+  } else if (event.key === "o" || event.key === "O") {
+    markEndButton.click();
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    videoPreview.pause();
+    updatePlaybackButton();
+    const step = event.shiftKey ? 1 : 1 / 30;
+    seekPreview(Math.max(0, videoPreview.currentTime + (event.key === "ArrowLeft" ? -step : step)));
+  }
+});
+
+renderCustomProfiles();
+updateStudioUi();
+updateFormatUi();
+refreshLumaStatus();
+setInterval(refreshLumaStatus, 10000);
+loadStorage();
+loadWatch();
+setInterval(() => { if (!document.hidden) loadWatch(); }, 6000);

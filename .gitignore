@@ -5,6 +5,7 @@ node_modules/
 jobs/
 sources/
 inbox.json
+watch.json
 
 # Binaires, runtimes IA, modèles et archives : trop lourds, reconstruits localement
 tools/
