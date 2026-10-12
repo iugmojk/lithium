@@ -1,6 +1,6 @@
 Option Explicit
 
-Const APP_VERSION = "2026-10-12-kgo-1.0"
+Const APP_VERSION = "2026-10-12-kgo-1.0.1"
 
 Dim shell, fileSystem, scriptDirectory, nodePath, appUrl, command, attempt, testMode
 Set shell = CreateObject("WScript.Shell")

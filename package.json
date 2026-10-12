@@ -1,6 +1,6 @@
 {
   "name": "kraken-gif-optimizer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Local Windows helper for converting MP4 clips into NZXT Kraken-ready GIFs.",
   "main": "src/server.js",

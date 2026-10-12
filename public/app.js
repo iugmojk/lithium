@@ -137,7 +137,7 @@ const watchBadge = document.querySelector("#watchBadge");
 const Studio = window.KGOStudio;
 const CUSTOM_PROFILES_KEY = "kgo-custom-profiles-v1";
 
-const APP_VERSION = "2026-10-12-kgo-1.0";
+const APP_VERSION = "2026-10-12-kgo-1.0.1";
 const QUEUE_STORAGE_KEY = "kraken-queue-v2";
 const QUEUE_SEQUENCE_KEY = "kraken-queue-sequence-v1";
 const AUDIO_STORAGE_KEY = "kraken-audio-v1";
