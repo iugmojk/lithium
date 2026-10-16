@@ -35,6 +35,7 @@ class FolderWatcher {
       this.state = {
         enabled: raw.enabled === true,
         folder: typeof raw.folder === "string" ? raw.folder : "",
+        baselined: raw.baselined === true,
         fields: raw.fields && typeof raw.fields === "object" ? raw.fields : {},
         processed: raw.processed && typeof raw.processed === "object" ? raw.processed : {},
         events: Array.isArray(raw.events) ? raw.events.slice(-MAX_EVENTS) : []

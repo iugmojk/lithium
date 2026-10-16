@@ -244,6 +244,35 @@ subtests.push(['the watched folder converts only new, fully copied videos, once'
   watcher.stop();
 }]);
 
+subtests.push(['saving watched-folder settings after restart preserves unprocessed videos', async () => {
+  const folder = path.join(dataDir, 'watched-restart');
+  const statePath = path.join(dataDir, 'watch-restart.json');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, 'existing.mp4'), 'old');
+  const converted = [];
+  const createWatcher = () => new watchFolder.FolderWatcher({
+    statePath,
+    convert: async (file) => { converted.push(path.basename(file)); return { id: 'restart-job' }; },
+    pollMs: 60_000
+  });
+  const first = createWatcher();
+  await first.load();
+  await first.configure({ enabled: true, folder });
+  first.stop();
+  await fs.writeFile(path.join(folder, 'pending.mp4'), 'new');
+
+  const restarted = createWatcher();
+  try {
+    await restarted.load();
+    await restarted.configure({ enabled: true, folder, fields: { outputFormat: 'luma-mp4' } });
+    await restarted.poll();
+    await restarted.poll();
+    assert.deepEqual(converted, ['pending.mp4']);
+  } finally {
+    restarted.stop();
+  }
+}]);
+
 test('KGO 1.0 bridge, inbox, storage and watched folder', async (t) => {
   await setUp();
   try {
