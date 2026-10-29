@@ -124,7 +124,8 @@ function buildEncodeArgs({ video, inputArgs, inputPath, filter, fps, audio, bitr
 async function encodeVideo(context, inputPath, jobDir, options = {}) {
   const {
     tools, runTool, onProgress, inputArgs, durationSeconds, sourceFps, maxFps,
-    squareFilter, preFilters = [], baseName, hasAudio, progressStart = 8, probeDimensions = null
+    squareFilter, preFilters = [], watermarkFilter = null, baseName, hasAudio, progressStart = 8,
+    probeDimensions = null
   } = context;
   const video = normalizeVideoOptions(options);
   const codec = VIDEO_CODECS[video.codec];
@@ -144,9 +145,11 @@ async function encodeVideo(context, inputPath, jobDir, options = {}) {
   const sizeLabel = video.size === "source" ? "source" : `${video.size}p`;
   // Nom provisoire : le nom final donne la définition réellement obtenue (jamais agrandie).
   const workingPath = path.join(outputDir, `encodage-en-cours.${codec.extension}`);
-  const filter = buildVideoScaleFilter(
+  const scaleFilter = buildVideoScaleFilter(
     video, squareFilter(video.size === "source" ? 640 : Number(video.size)), preFilters
   );
+  // Le filigrane suit la mise a l'echelle : sa taille depend de la definition finale.
+  const filter = watermarkFilter ? `${scaleFilter},${watermarkFilter}` : scaleFilter;
   const passLog = path.join(jobDir, "video-pass");
   const passes = bitrateKbps ? [1, 2] : [null];
   const startedAt = Date.now();

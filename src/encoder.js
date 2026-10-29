@@ -1,5 +1,6 @@
 const { execFile, spawn } = require("child_process");
 const fs = require("fs/promises");
+const fsSync = require("fs");
 const path = require("path");
 
 const aiWorker = require("./ai-worker");
@@ -609,6 +610,30 @@ function getEnhancementFilters(mode) {
   return [];
 }
 
+// Filigrane de comparaison : texte court, sans caractere special pour FFmpeg.
+function normalizeWatermark(value) {
+  return String(value || "").replace(/[^\p{L}\p{N} ×·+.\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+const WATERMARK_FONTS = ["segoeuib.ttf", "arialbd.ttf", "arial.ttf"];
+
+// Ajoute a la sortie finale seulement : jamais avant l'IA, qui redessinerait le texte.
+function buildWatermarkFilter(value) {
+  const text = normalizeWatermark(value);
+  if (!text) return null;
+  const fontsDir = path.join(process.env.WINDIR || "C:\\Windows", "Fonts");
+  const font = WATERMARK_FONTS.map((name) => path.join(fontsDir, name)).find((file) => fsSync.existsSync(file));
+  if (!font) throw new Error("Aucune police Windows trouvee pour le filigrane de comparaison.");
+  const fontFile = font.replace(/\\/g, "/").replace(/:/g, "\\:");
+  return `drawtext=fontfile='${fontFile}':text='${text}':fontsize=h/26:fontcolor=white@0.92:` +
+    "borderw=2:bordercolor=black@0.75:x=w*0.03:y=h-th-h*0.03";
+}
+
+function withWatermark(filter, options) {
+  const watermark = buildWatermarkFilter(options.watermark);
+  return watermark ? `${filter},${watermark}` : filter;
+}
+
 function buildVideoFilter({ fps, size, fitMode, crop, enhancement = "off" }) {
   const safeSize = normalizeOutputSize(size);
   const fpsFilter = `fps=${fps}`;
@@ -678,13 +703,13 @@ async function runToolAllowingOutput(command, args, outputPath, options = {}) {
 }
 
 async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath, attempt, options, onTime) {
-  const videoFilter = buildVideoFilter({
+  const videoFilter = withWatermark(buildVideoFilter({
     fps: attempt.fps,
     size: attempt.size,
     fitMode: options.fitMode,
     crop: getCropOptions(options),
     enhancement: normalizeEnhancement(options.enhancement)
-  });
+  }), options);
   const inputArgs = getFfmpegInputArgs(options);
 
   await runToolAllowingOutput(ffmpegPath, [
@@ -768,13 +793,13 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
 
 async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath, attempt, options, onTime) {
   const outputSize = normalizeOutputSize(attempt.size);
-  const videoFilter = buildVideoFilter({
+  const videoFilter = withWatermark(buildVideoFilter({
     fps: attempt.fps,
     size: outputSize,
     fitMode: options.fitMode,
     crop: getCropOptions(options),
     enhancement: normalizeEnhancement(options.enhancement)
-  });
+  }), options);
   const inputArgs = getFfmpegInputArgs(options);
 
   const ffmpegArgs = [
@@ -1299,13 +1324,13 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
   await runTool(tools.ffmpegPath, buildLumaMp4Args({
     inputArgs: getFfmpegInputArgs(workingOptions),
     inputPath: workingInputPath,
-    videoFilter: buildVideoFilter({
+    videoFilter: withWatermark(buildVideoFilter({
       fps,
       size: DEFAULT_SIZE,
       fitMode: workingOptions.fitMode === "contain" ? "contain" : "cover",
       crop: getCropOptions(workingOptions),
       enhancement: workingOptions.enhancement
-    }),
+    }), workingOptions),
     outputPath
   }), {
     onStdout: (text) => {
@@ -1458,6 +1483,7 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
       fps: 60, size, fitMode, crop, enhancement: workingOptions.enhancement
     }).replace(/^fps=[^,]+,/, ""),
     preFilters: getEnhancementFilters(workingOptions.enhancement),
+    watermarkFilter: buildWatermarkFilter(options.watermark),
     baseName: sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken"),
     hasAudio,
     progressStart: enhancement === "anime-ai" ? 34 : 8,
@@ -1756,6 +1782,8 @@ module.exports = {
   probeVideo,
   buildNativeAnimeFilter,
   buildVideoFilter,
+  buildWatermarkFilter,
+  normalizeWatermark,
   getSizeSteps,
   normalizeOutputSize,
   prepareAnimeEnhancedSource,

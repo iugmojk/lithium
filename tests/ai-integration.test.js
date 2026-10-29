@@ -23,6 +23,16 @@ await t.test('importing an invalid URL never purges a source still in a persiste
   assert.ok(response.status>=400);
   assert.equal(await fs.readFile(media,'utf8'),'preserve');
 });
+await t.test('a history job becomes a fresh source for the AI comparison', async () => {
+  const id='history-compare';const dir=path.join(data,'jobs',id);await fs.mkdir(dir,{recursive:true});
+  await fs.writeFile(path.join(dir,'sample.mp4'),'video');
+  await fs.writeFile(path.join(dir,'job.json'),JSON.stringify({id,status:'complete',inputName:'sample.mp4',sourceType:'tiktok',accountName:'Compte'}));
+  const response=await fetch(base+'/api/sources/job/'+id,{method:'POST'});
+  const payload=await response.json();assert.ok(response.ok,JSON.stringify(payload));
+  assert.equal(payload.source.sourceType,'tiktok');assert.equal(payload.source.accountName,'Compte');
+  assert.equal(await fs.readFile(path.join(data,'sources',payload.source.id,'sample.mp4'),'utf8'),'video');
+  assert.equal((await fetch(base+'/api/sources/job/absent',{method:'POST'})).status,404);
+});
 for (const aiModel of ['apisr','anisd']) {
 await t.test(`GPU: JSON source job keeps ${aiModel} through encoding, download and history`, {skip:process.env.KGO_GPU_TEST!=='1'}, async () => {
   const dir=path.join(data,'sources','gpu');await fs.mkdir(dir,{recursive:true});

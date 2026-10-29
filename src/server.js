@@ -35,7 +35,7 @@ const ENCODE_FIELDS = [
   "enhancement", "aiModel", "timing", "startTime", "endTime", "cropZoom", "cropX", "cropY",
   "exportLabel", "videoCodec", "videoFrame", "videoSize", "videoQuality", "videoTargetMiB",
   "videoAudio", "speed", "brightness", "contrast", "saturation", "sharpen", "flipH", "flipV",
-  "rotate", "barsCrop", "loopMode", "crossfade"
+  "rotate", "barsCrop", "loopMode", "crossfade", "watermark"
 ];
 const UNLIMITED_TARGET = "unlimited";
 const jobs = new Map();
@@ -2021,6 +2021,37 @@ async function handleCreateInboxSource(_req, res, inboxId) {
   }
 }
 
+// Refait une source a partir d'une conversion de l'historique (comparaison des IA).
+async function handleCreateJobSource(_req, res, jobId) {
+  const job = jobs.get(jobId) || await findHistoryJob(jobId);
+  const inputPath = resolveJobInput(job);
+  const stat = inputPath ? await fs.stat(inputPath).catch(() => null) : null;
+  if (!stat?.isFile()) {
+    sendJson(res, 404, { ok: false, error: "La video source de cette conversion n'existe plus." });
+    return;
+  }
+  const sourceId = crypto.randomUUID();
+  const sourceDir = path.join(SOURCES_DIR, sourceId);
+  await fs.mkdir(sourceDir, { recursive: true });
+  try {
+    const videoPath = path.join(sourceDir, path.basename(inputPath));
+    await fs.copyFile(inputPath, videoPath);
+    const source = {
+      ...toPublicSource(sourceId, job.sourceUrl || null, videoPath, stat, {
+        accountName: job.accountName || "Historique",
+        accountSlug: job.accountSlug || "historique"
+      }),
+      sourceType: job.sourceType === "tiktok" ? "tiktok" : "history",
+      name: job.queueName || job.accountName || job.inputName
+    };
+    await writeSourceManifest(sourceDir, source);
+    sendJson(res, 200, { ok: true, source });
+  } catch (error) {
+    await fs.rm(sourceDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function listDirectoryEntries(root) {
   try {
     return (await fs.readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && isSafeJobId(entry.name));
@@ -2229,6 +2260,12 @@ async function requestHandler(req, res) {
 
     if (req.method === "POST" && url.pathname === "/api/inbox/file") {
       await handleAddFileToInbox(req, res);
+      return;
+    }
+
+    const jobSourceMatch = url.pathname.match(/^\/api\/sources\/job\/([\w-]+)$/);
+    if (req.method === "POST" && jobSourceMatch) {
+      await handleCreateJobSource(req, res, jobSourceMatch[1]);
       return;
     }
 

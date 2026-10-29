@@ -101,6 +101,7 @@ const historyList = document.querySelector("#historyList");
 const cleanupButton = document.querySelector("#cleanupButton");
 const resultStats = document.querySelector("#resultStats");
 const optimizeMoreButton = document.querySelector("#optimizeMoreButton");
+const compareButton = document.querySelector("#compareButton");
 const addToLumaButton = document.querySelector("#addToLumaButton");
 const presetButtons = document.querySelectorAll("[data-preset]");
 const lumaStatus = document.querySelector("#lumaStatus");
@@ -1572,6 +1573,9 @@ function updateButtonState() {
       isMp4Url(activeItem.downloadUrl) || itemMissingAi(activeItem) || unlimited;
     optimizeMoreButton.title = unlimited ? "Deja encode au meilleur profil, sans limite de taille" : "";
   }
+  if (compareButton) {
+    compareButton.disabled = isBusy || !toolsReady || !canCompareItem(getActiveItem()) || getCompareVariants().length < 2;
+  }
   if (!isBusy && missingAnimeAi && toolsReady) {
     runState.textContent = "Ce profil Luma demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
   }
@@ -2021,6 +2025,15 @@ function renderHistoryItem(item) {
       applyLumaButtonState(lumaButton, item.id);
       lumaButton.addEventListener("click", () => addJobToLuma(item.id));
       actions.appendChild(lumaButton);
+    }
+    if (item.inputUrl && item.status !== "running" && item.status !== "queued") {
+      const compare = document.createElement("button");
+      compare.className = "history-preview";
+      compare.type = "button";
+      compare.title = "Regenerer cette video avec chaque IA, le nom du moteur incruste";
+      compare.textContent = "Comparer les IA";
+      compare.addEventListener("click", () => compareHistoryItem(item));
+      actions.appendChild(compare);
     }
     if (item.luma?.status === "error") {
       const warning = document.createElement("small");
@@ -2797,6 +2810,7 @@ cleanupButton.addEventListener("click", async () => {
 });
 
 if (optimizeMoreButton) optimizeMoreButton.addEventListener("click", optimizeActiveItemMore);
+if (compareButton) compareButton.addEventListener("click", compareActiveItem);
 if (addToLumaButton) {
   addToLumaButton.addEventListener("click", () => addJobToLuma(addToLumaButton.dataset.lumaImport));
 }
@@ -3093,13 +3107,13 @@ function renderAttempts(attempts) {
   }
 }
 
-function createBatchContext(items) {
+function createBatchContext(items, name = null) {
   const batchStartedAt = new Date().toISOString();
   return {
     batchId: makeId(),
-    batchName: items.length > 1
+    batchName: name || (items.length > 1
       ? `File du ${formatBatchDate(batchStartedAt)}`
-      : `Conversion du ${formatBatchDate(batchStartedAt)}`,
+      : `Conversion du ${formatBatchDate(batchStartedAt)}`),
     batchStartedAt,
     batchSize: items.length
   };
@@ -3145,6 +3159,7 @@ function getJobSettings(item, batch = null, position = 1, total = 1) {
   return {
     ...Object.fromEntries(data.entries()),
     ...getItemSettings(item),
+    ...(item.compareLabel ? { watermark: item.compareLabel } : {}),
     queueName: getQueueName(item),
     ...(batch ? {
       batchId: batch.batchId,
@@ -3335,7 +3350,7 @@ async function convertQueueItem(item) {
   await runQueueItems([item], `Conversion ${queueNumberLabel(item)}...`);
 }
 
-async function runQueueItems(runnableQueue, busyLabel = "File en cours...") {
+async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batchName = null) {
   saveActiveItemSettings();
   if (!runnableQueue.length) return;
   if (runnableQueue.some(itemMissingAi)) {
@@ -3348,7 +3363,7 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...") {
   queuePaused = false;
   releaseQueuePause();
   setBusy(true, busyLabel);
-  const batch = createBatchContext(runnableQueue);
+  const batch = createBatchContext(runnableQueue, batchName);
 
   let done = 0;
   for (let index = 0; index < runnableQueue.length; index += 1) {
@@ -3435,6 +3450,87 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...") {
   setBusy(false, `${done}/${runnableQueue.length} conversion${done > 1 ? "s" : ""} prête${done > 1 ? "s" : ""}`);
   await loadHistory();
   loadStorage();
+}
+
+// Comparaison des IA : une version par moteur disponible, memes reglages, et le nom
+// du moteur incruste en bas a gauche (filigrane ajoute a la sortie finale).
+const COMPARE_VARIANTS = [
+  { label: "Sans IA", enhancement: "off" },
+  { label: "Real-ESRGAN", enhancement: "anime-ai", aiModel: "realesrgan" },
+  { label: "APISR ×2", enhancement: "anime-ai", aiModel: "apisr" },
+  { label: "AniSD ×2", enhancement: "anime-ai", aiModel: "anisd" }
+];
+const COMPARE_SOURCE_FIELDS = [
+  "sourceType", "file", "url", "sourceId", "sourceUrl", "accountName", "accountSlug",
+  "inputName", "videoId", "videoUrl", "sizeBytes"
+];
+
+function getCompareVariants() {
+  return COMPARE_VARIANTS.filter((variant) => !variant.aiModel || aiModelReady(variant.aiModel));
+}
+
+function canCompareItem(item) {
+  return Boolean(item && (item.file || item.sourceId) && !["loading", "source-error"].includes(item.status));
+}
+
+async function compareUpscalers(base, settings) {
+  const variants = getCompareVariants();
+  if (isBusy || !canCompareItem(base) || variants.length < 2) return;
+  const baseName = getQueueName(base);
+  const items = variants.map((variant) => ({
+    ...Object.fromEntries(COMPARE_SOURCE_FIELDS.filter((key) => base[key] != null).map((key) => [key, base[key]])),
+    id: makeId(),
+    queueNumber: allocateQueueNumber(),
+    queueName: `${baseName} · ${variant.label}`,
+    name: `${baseName} · ${variant.label}`,
+    compareLabel: variant.label,
+    status: "pending",
+    detail: `Comparaison · ${variant.label}`,
+    progress: 0,
+    downloadUrl: null,
+    selected: null,
+    error: null,
+    settings: { ...settings, enhancement: variant.enhancement, aiModel: variant.aiModel || settings.aiModel || "realesrgan" }
+  }));
+  queue.push(...items);
+  persistQueueState();
+  for (const item of items) storeQueueFile(item);
+  renderQueue();
+  await runQueueItems(items, "Comparaison des IA...", `Comparaison IA · ${baseName}`);
+  const done = items.filter((item) => item.status === "done").length;
+  runState.textContent = `Comparaison : ${done}/${items.length} versions dans l'historique, le nom du moteur en bas a gauche.`;
+}
+
+function compareActiveItem() {
+  saveActiveItemSettings();
+  const item = getActiveItem();
+  if (item) compareUpscalers(item, { ...getItemSettings(item) });
+}
+
+async function compareHistoryItem(entry) {
+  if (isBusy || !entry?.id) return;
+  runState.textContent = "Preparation de la source pour la comparaison...";
+  try {
+    const response = await fetch(`/api/sources/job/${encodeURIComponent(entry.id)}`, { method: "POST" });
+    const payload = await readJsonResponse(response, "Source de cette conversion indisponible.");
+    if (!response.ok || !payload.source) throw new Error(payload.error || "Source de cette conversion indisponible.");
+    const source = payload.source;
+    // Reglages actuels de l'editeur, sans l'extrait : il appartenait a l'ancienne video.
+    await compareUpscalers({
+      sourceType: source.sourceType,
+      sourceId: source.id,
+      sourceUrl: source.sourceUrl,
+      accountName: source.accountName,
+      accountSlug: source.accountSlug,
+      inputName: source.inputName,
+      videoUrl: source.videoUrl,
+      sizeBytes: source.sizeBytes,
+      queueName: getDisplayName(entry),
+      status: "pending"
+    }, getInheritableEditorSettings());
+  } catch (error) {
+    runState.textContent = error.message || "Comparaison impossible.";
+  }
 }
 
 async function optimizeActiveItemMore() {

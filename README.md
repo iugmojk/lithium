@@ -245,6 +245,13 @@ redessiner les traits, là où APISR les reconstruit. Il passe par TensorRT : en
 (environ 45 s). Installation et licence : `tools/anisd/README.md`. Comparatif des
 modèles testés : `experiments/animesharp-20261029/`.
 
+Comparer les IA : le bouton « Comparer les IA » (vidéo active de la file : fichier
+ou lien TikTok) et le même bouton sur une ligne de l'historique génèrent une version
+par moteur disponible (sans IA, Real-ESRGAN, APISR, AniSD), avec les réglages
+courants. Le nom du moteur est incrusté en bas à gauche de chaque sortie, après
+l'IA ; les versions sont traitées une par une dans un lot « Comparaison IA ».
+Depuis l'historique, l'extrait (début/fin) de l'ancienne conversion n'est pas repris.
+
 Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
 Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.
 SeedVR2 a été essayé mais reste hors du moteur de production.

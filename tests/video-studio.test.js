@@ -174,6 +174,34 @@ test('pingpong doubles the clip and speed halves it, as a Luma MP4', { skip: !ha
   });
 });
 
+test('comparison watermark is cleaned for FFmpeg and only added when asked', () => {
+  assert.equal(encoder.normalizeWatermark("APISR ×2':%{pts}\\"), 'APISR ×2pts');
+  assert.equal(encoder.buildWatermarkFilter(''), null);
+  assert.match(encoder.buildWatermarkFilter('AniSD ×2'), /^drawtext=fontfile='[A-Za-z]\\:\/.+\.ttf':text='AniSD ×2':/);
+});
+
+test('the watermark lands in the bottom-left corner of the final GIF', { skip: !hasBundledFfmpeg }, async () => {
+  await withClip('kgo-watermark-', WITH_SOUND, async (input, dir) => {
+    const frames = [];
+    for (const watermark of ['', 'APISR ×2']) {
+      const out = path.join(dir, watermark ? 'marked' : 'plain');
+      await fs.mkdir(out);
+      const result = await encoder.optimizeGif(input, out, {
+        outputFormat: 'gif', targetMiB: 'unlimited', maxFps: 12, engine: 'ffmpeg', outputBaseName: 'clip', watermark
+      });
+      frames.push(execFileSync(bundledFfmpeg, ['-v', 'error', '-i', result.outputPath, '-frames:v', '1',
+        '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { windowsHide: true }));
+    }
+    const meanDiff = (x0, y0, x1, y1) => {
+      let total = 0;
+      for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) total += Math.abs(frames[0][y * 640 + x] - frames[1][y * 640 + x]);
+      return total / ((x1 - x0) * (y1 - y0));
+    };
+    assert.ok(meanDiff(0, 590, 200, 630) > 10, 'text missing at the bottom left');
+    assert.ok(meanDiff(320, 0, 640, 320) < 3, 'the rest of the image changed');
+  });
+});
+
 test('unlimited GIF keeps the best profile without refining', { skip: !hasBundledFfmpeg }, async () => {
   await withClip('kgo-gif-unlimited-', WITH_SOUND, async (input, dir) => {
     const events = [];
