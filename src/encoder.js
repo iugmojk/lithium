@@ -349,7 +349,11 @@ function uniqueNumbers(values) {
   return [...new Set(values.filter((value) => Number.isFinite(value) && value > 0))];
 }
 
+const UNLIMITED_TARGET = "unlimited";
+
+// "unlimited" : aucune limite de taille, le meilleur profil est garde tel quel.
 function normalizeTargetMiB(value) {
+  if (value === UNLIMITED_TARGET) return UNLIMITED_TARGET;
   const targetMiB = Number(value);
   return [32, 60, 100, 200, 250, 300].includes(targetMiB) ? targetMiB : 60;
 }
@@ -1147,7 +1151,8 @@ function buildFinalOutputName(inputPath, options, selected, ok) {
       ? "nettoye-"
       : "";
   const statusPart = ok ? "kraken" : "kraken-trop-lourd";
-  return `${base}-${targetMiB}MiB-${fpsPart}-${enhancementPart}${statusPart}.gif`;
+  const targetPart = targetMiB === UNLIMITED_TARGET ? "illimite" : `${targetMiB}MiB`;
+  return `${base}-${targetPart}-${fpsPart}-${enhancementPart}${statusPart}.gif`;
 }
 
 function successfulCandidateScore(candidate, targetBytes) {
@@ -1437,7 +1442,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 
   const targetMiB = normalizeTargetMiB(options.targetMiB);
   const enhancement = normalizeEnhancement(options.enhancement);
-  const targetBytes = targetMiB * ONE_MIB;
+  const unlimited = targetMiB === UNLIMITED_TARGET;
+  const targetBytes = unlimited ? Infinity : targetMiB * ONE_MIB;
   const outputDir = path.join(jobDir, "output");
   await fs.mkdir(outputDir, { recursive: true });
 
@@ -1536,7 +1542,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         size: attempt.size,
         dither: attempt.dither || null,
         score: Number((attempt.score || 0).toFixed(4)),
-        fill: Number((bytes / targetBytes).toFixed(4))
+        fill: unlimited ? null : Number((bytes / targetBytes).toFixed(4))
       };
       attempts.push(entry);
 
@@ -1571,7 +1577,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         await fs.rm(attemptPath, { force: true });
       }
 
-      const refinements = buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys);
+      // Sans limite, le premier profil reussi est deja le meilleur : rien a affiner.
+      const refinements = unlimited ? [] : buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys);
       const polishing = Boolean(bestSuccess);
       const remainingAdaptive = polishing
         ? Math.max(0, maxPolishAttempts - polishAttemptsAdded)
@@ -1660,7 +1667,9 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
     progress: 100,
     attempts,
     selected: selected.entry,
-    message: bestSuccess
+    message: unlimited
+      ? "GIF genere sans limite de taille"
+      : bestSuccess
       ? "GIF genere sous la limite"
       : "Meilleur essai genere, encore au-dessus de la limite"
   });
@@ -1672,7 +1681,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
     durationSeconds,
     selected: selected.entry,
     attempts,
-    targetBytes,
+    targetBytes: unlimited ? null : targetBytes,
     targetMiB,
     tools
   };

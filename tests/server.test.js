@@ -18,6 +18,7 @@ test("target size accepts every option exposed by the interface", () => {
     assert.equal(server.normalizeTargetMiB(String(targetMiB)), targetMiB);
   }
   assert.equal(server.normalizeTargetMiB("199"), 60);
+  assert.equal(server.normalizeTargetMiB("unlimited"), "unlimited");
 });
 
 test("batch metadata keeps stable queue identity and bounds untrusted labels", () => {

@@ -1570,7 +1570,9 @@ function getSelectedDuration() {
 function updateEstimate() {
   const duration = getSelectedDuration();
   const fps = getMaxFpsValue();
-  const targetMiB = Number(getCheckedValue("targetMiB", "60"));
+  const targetValue = getCheckedValue("targetMiB", "60");
+  const unlimited = targetValue === "unlimited";
+  const targetMiB = Number(targetValue);
   const enhancement = getCheckedValue("enhancement", isLumaProfile(activeProfileName) ? "anime-ai" : "off");
 
   if (!queue.length || !Number.isFinite(duration) || duration <= 0) {
@@ -1611,6 +1613,17 @@ function updateEstimate() {
       : `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
     return;
   }
+  const enhancementNote = enhancement === "anime-ai"
+    ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
+    : enhancement === "clean"
+      ? " Le nettoyage reduira les artefacts avant l'encodage."
+      : "";
+  if (unlimited) {
+    estimateBadge.className = "good";
+    estimateBadge.textContent = "Sans limite";
+    estimatePanel.textContent = `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees au meilleur profil, sans limite de taille.${enhancementNote}`;
+    return;
+  }
   const pixelLoad = frames * 640 * 640;
   const density = pixelLoad / Math.max(targetMiB, 1);
   const level = density > 11_000_000 ? "hard" : density > 7_000_000 ? "warn" : "good";
@@ -1620,11 +1633,6 @@ function updateEstimate() {
   estimateBadge.textContent = label;
   const fpsLabel = fps >= 60 ? "60 FPS max experimental" : `${fps} FPS max`;
   const experimentalNote = fps >= 60 ? " Le format GIF peut recaler legerement le timing selon le lecteur." : "";
-  const enhancementNote = enhancement === "anime-ai"
-    ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
-    : enhancement === "clean"
-      ? " Le nettoyage reduira les artefacts avant l'encodage."
-      : "";
   estimatePanel.textContent = `${formatSeconds(duration)} a ${fpsLabel}, environ ${frames} images a optimiser pour ${targetMiB} MiB.${experimentalNote}${enhancementNote} ${
     level === "hard"
       ? "Il faudra probablement baisser FPS, couleurs ou duree."
@@ -1953,7 +1961,7 @@ function renderHistoryItem(item) {
       score ? `score ${score}/100` : null,
       selected.mib ? `${selected.mib} MiB` : null,
       selected.fps ? `${selected.fps} FPS` : null,
-      isGif && item.targetMiB ? `${item.targetMiB} MiB cible` : null
+      isGif && item.targetMiB ? (item.targetMiB === "unlimited" ? "sans limite" : `${item.targetMiB} MiB cible`) : null
     ].filter(Boolean);
     meta.textContent = bits.join(" - ");
     text.append(title, meta);
@@ -2990,7 +2998,9 @@ function computeQualityScore(job) {
   const selected = job.selected || {};
   const target = Number(job.targetMiB || selected.targetMiB || 0);
   const size = Number(selected.mib || 0);
-  const fill = target && size ? Math.min(size / target, 1) : Number(selected.fill || 0);
+  // Sans limite, il n'y a pas de budget a remplir.
+  const unlimited = (job.targetMiB || selected.targetMiB) === "unlimited";
+  const fill = unlimited ? 1 : target && size ? Math.min(size / target, 1) : Number(selected.fill || 0);
   const profileScore = Number(selected.score || 0.72);
   const fillScore = Math.min(fill / 0.985, 1);
   const penalty = job.ok === false ? 0.78 : 1;
@@ -3823,7 +3833,8 @@ function renderCustomProfiles() {
 function describeSettings(settings) {
   const format = settings.outputFormat === "video"
     ? `Vidéo ${String(settings.videoCodec || "h264").toUpperCase()}`
-    : settings.outputFormat === "luma-mp4" ? "MP4 Luma" : `GIF ${settings.targetMiB} MiB`;
+    : settings.outputFormat === "luma-mp4" ? "MP4 Luma"
+      : settings.targetMiB === "unlimited" ? "GIF sans limite" : `GIF ${settings.targetMiB} MiB`;
   return [format, Studio.hasStudioWork(settings) ? "atelier" : null].filter(Boolean).join(" · ");
 }
 

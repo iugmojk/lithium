@@ -174,6 +174,19 @@ test('pingpong doubles the clip and speed halves it, as a Luma MP4', { skip: !ha
   });
 });
 
+test('unlimited GIF keeps the best profile without refining', { skip: !hasBundledFfmpeg }, async () => {
+  await withClip('kgo-gif-unlimited-', WITH_SOUND, async (input, dir) => {
+    const result = await encoder.optimizeGif(input, dir, {
+      outputFormat: 'gif', targetMiB: 'unlimited', maxFps: 12, engine: 'ffmpeg', outputBaseName: 'clip'
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.targetBytes, null);
+    assert.equal(result.attempts.length, 1);
+    assert.deepEqual([result.selected.colors, result.selected.fill], [256, null]);
+    assert.equal(result.outputName, 'clip-illimite-12fps-kraken.gif');
+  });
+});
+
 test('crossfade loop and black bars crop feed the GIF optimizer', { skip: !hasBundledFfmpeg }, async () => {
   await withClip('kgo-studio-crossfade-', WITH_SOUND, async (input, dir) => {
     const result = await encoder.optimizeGif(input, dir, {

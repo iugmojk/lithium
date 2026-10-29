@@ -1100,6 +1100,11 @@ legend,
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* Option seule sur sa ligne : toute la largeur. */
+.segmented.three label:last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
+}
+
 .segmented label {
   min-width: 0;
 }

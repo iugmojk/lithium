@@ -37,12 +37,15 @@ const ENCODE_FIELDS = [
   "videoAudio", "speed", "brightness", "contrast", "saturation", "sharpen", "flipH", "flipV",
   "rotate", "barsCrop", "loopMode", "crossfade"
 ];
+const UNLIMITED_TARGET = "unlimited";
 const jobs = new Map();
 let inboxWriteQueue = Promise.resolve();
 const tiktokSearchRequests = new Map();
 const tiktokSearchCache = new Map();
 
+// "unlimited" : aucune limite de taille, le meilleur profil est garde tel quel.
 function normalizeTargetMiB(value) {
+  if (value === UNLIMITED_TARGET) return UNLIMITED_TARGET;
   const targetMiB = Number(value);
   return [32, 60, 100, 200, 250, 300].includes(targetMiB) ? targetMiB : 60;
 }
@@ -1470,6 +1473,7 @@ function resultMessage(result) {
       : `Video ${result.selected.codecLabel} prete, au-dessus de la taille visee.`;
   }
   if (result.format === "mp4") return "MP4 pour Luma pret.";
+  if (result.targetMiB === UNLIMITED_TARGET) return "GIF genere sans limite de taille.";
   return result.ok
     ? "GIF genere sous la limite."
     : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.";
