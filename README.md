@@ -259,6 +259,14 @@ courants. Le nom du moteur est incrusté en bas à gauche de chaque sortie, apr�
 l'IA ; les versions sont traitées une par une dans un lot « Comparaison IA ».
 Depuis l'historique, l'extrait (début/fin) de l'ancienne conversion n'est pas repris.
 
+Le comparateur s'ouvre à la fin d'une comparaison, et depuis l'historique avec
+« Côte à côte » sur le lot « Comparaison IA ». Toutes les versions suivent une
+horloge commune : les GIF sont décodés avec leurs délais réels (Chrome ou Edge,
+`ImageDecoder`), les vidéos recalées dessus. Deux dispositions : `Rideau` (deux
+versions superposées, glisser sur l'image pour déplacer la séparation) et
+`Grille` (jusqu'à quatre). Espace lecture, ← → une image, Z zoom ×2 puis ×4 en
+pixels réels, centré sous la souris. Chaque version affiche ses FPS et sa taille.
+
 Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
 Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.
 SeedVR2 a été essayé mais reste hors du moteur de production.

@@ -1960,7 +1960,21 @@ function renderHistory(allItems) {
       else expandedHistoryBatches.add(batchId);
     });
 
-    group.append(groupButton, groupItems);
+    const comparable = batchItems.filter((item) => item.status === "complete" && item.downloadUrl);
+    if (isCompareBatch(batchItems) && comparable.length >= 2) {
+      const bar = document.createElement("div");
+      bar.className = "history-group-bar";
+      const sideBySide = document.createElement("button");
+      sideBySide.className = "history-preview";
+      sideBySide.type = "button";
+      sideBySide.title = "Voir les versions cote a cote, image par image";
+      sideBySide.textContent = "Côte à côte";
+      sideBySide.addEventListener("click", () => openComparison(groupTitle.textContent, comparable));
+      bar.append(groupButton, sideBySide);
+      group.append(bar, groupItems);
+    } else {
+      group.append(groupButton, groupItems);
+    }
     historyList.appendChild(group);
   }
 }
@@ -3460,6 +3474,7 @@ const COMPARE_VARIANTS = [
   { label: "APISR ×2", enhancement: "anime-ai", aiModel: "apisr" },
   { label: "AniSD ×2", enhancement: "anime-ai", aiModel: "anisd" }
 ];
+const COMPARE_BATCH_PREFIX = "Comparaison IA · ";
 const COMPARE_SOURCE_FIELDS = [
   "sourceType", "file", "url", "sourceId", "sourceUrl", "accountName", "accountSlug",
   "inputName", "videoId", "videoUrl", "sizeBytes"
@@ -3496,9 +3511,44 @@ async function compareUpscalers(base, settings) {
   persistQueueState();
   for (const item of items) storeQueueFile(item);
   renderQueue();
-  await runQueueItems(items, "Comparaison des IA...", `Comparaison IA · ${baseName}`);
-  const done = items.filter((item) => item.status === "done").length;
-  runState.textContent = `Comparaison : ${done}/${items.length} versions dans l'historique, le nom du moteur en bas a gauche.`;
+  await runQueueItems(items, "Comparaison des IA...", `${COMPARE_BATCH_PREFIX}${baseName}`);
+  const done = items.filter((item) => item.status === "done");
+  runState.textContent = `Comparaison : ${done.length}/${items.length} versions dans l'historique, le nom du moteur en bas a gauche.`;
+  openComparison(`${COMPARE_BATCH_PREFIX}${baseName}`, done);
+}
+
+// Les entrees de l'historique d'avant le comparateur n'ont que leur moteur.
+function compareLabelOf(item) {
+  if (item.compareLabel) return item.compareLabel;
+  const variant = item.enhancement === "off"
+    ? COMPARE_VARIANTS[0]
+    : COMPARE_VARIANTS.find((entry) => entry.aiModel === item.aiModel);
+  return variant?.label || getDisplayName(item);
+}
+
+function isCompareBatch(items) {
+  return String(items[0]?.batchName || "").startsWith(COMPARE_BATCH_PREFIX);
+}
+
+function openComparison(title, items) {
+  const ready = items.filter((item) => item.downloadUrl);
+  if (ready.length < 2 || !window.KGOCompare) return;
+  if (!window.KGOCompare.supported && ready.some((item) => !isMp4Url(item.downloadUrl))) {
+    runState.textContent = "Le comparateur de GIF demande Chrome ou Edge.";
+    return;
+  }
+  window.KGOCompare.open({
+    title,
+    fps: Math.max(...ready.map((item) => Number(item.selected?.fps) || 0)) || 60,
+    versions: ready.map((item) => ({
+      label: compareLabelOf(item),
+      url: item.downloadUrl,
+      meta: [
+        item.selected?.fps ? `${item.selected.fps} FPS` : null,
+        item.selected?.mib ? `${item.selected.mib} MiB` : null
+      ].filter(Boolean).join(" · ")
+    }))
+  });
 }
 
 function compareActiveItem() {

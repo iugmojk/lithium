@@ -2799,3 +2799,265 @@ legend,
 .history-tools [hidden] {
   display: none !important;
 }
+
+/* ----------------------------------------------------------- comparateur IA */
+
+.history-group-bar {
+  display: flex;
+  align-items: center;
+}
+
+.history-group-bar .history-group-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-group-bar .history-preview {
+  flex: none;
+  margin-right: 12px;
+}
+
+.compare-dialog {
+  width: min(1180px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: auto;
+}
+
+.compare-dialog::backdrop {
+  background: rgba(5, 6, 8, 0.72);
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.compare-heading {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.compare-heading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-heading small,
+.compare-picker,
+.compare-clock,
+.compare-hint,
+.compare-status {
+  color: var(--muted);
+}
+
+.compare-modes {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.compare-chip,
+.compare-close {
+  min-width: 34px;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 12px;
+  background: var(--chip);
+  color: var(--muted);
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.compare-chip:hover,
+.compare-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.compare-close {
+  padding: 0;
+  background: transparent;
+  font-size: 1.25rem;
+}
+
+.compare-close:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.compare-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.compare-pickers[hidden] {
+  display: none;
+}
+
+.compare-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.compare-picker select {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+}
+
+/* Les cases tiennent dans la hauteur de l'écran, au format des versions. */
+.compare-stage {
+  --compare-ratio: 1 / 1;
+  --compare-aspect: 1;
+  --compare-rows: 1;
+  display: grid;
+  gap: 10px;
+  justify-content: center;
+}
+
+.compare-stage.curtain {
+  grid-template-columns: min(100%, calc((100vh - 280px) * var(--compare-aspect)));
+}
+
+.compare-stage.grid {
+  grid-template-columns: repeat(2, min(calc((100% - 10px) / 2), calc((100vh - 290px) / var(--compare-rows) * var(--compare-aspect))));
+}
+
+.compare-cell {
+  position: relative;
+  aspect-ratio: var(--compare-ratio);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--screen-face);
+  touch-action: none;
+}
+
+.compare-stage.curtain .compare-cell {
+  cursor: ew-resize;
+}
+
+.compare-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.compare-layer > canvas,
+.compare-layer > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.compare-stage.zoomed .compare-layer > * {
+  image-rendering: pixelated;
+}
+
+.compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent-strong);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.compare-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--accent-strong);
+  border-radius: 50%;
+  background: rgba(5, 6, 8, 0.6);
+  transform: translate(-50%, -50%);
+}
+
+/* Toujours sur l'image : fond sombre fixe, quel que soit le thème. */
+.compare-caption {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(50% - 16px);
+  display: grid;
+  gap: 1px;
+  border-radius: 8px;
+  padding: 5px 9px;
+  background: rgba(5, 6, 8, 0.72);
+  color: #f1f5f4;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.compare-caption small {
+  color: #b9c4c7;
+}
+
+.compare-caption-right {
+  left: auto;
+  right: 8px;
+  text-align: right;
+}
+
+.compare-stage.grid .compare-caption {
+  max-width: calc(100% - 16px);
+}
+
+.compare-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.compare-timeline {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--accent);
+}
+
+.compare-clock {
+  min-width: 64px;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.compare-hint {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+}
+
+.compare-status {
+  margin: 48px 0;
+  text-align: center;
+}
