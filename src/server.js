@@ -1909,15 +1909,47 @@ async function handleSourceVideo(req, res, url) {
 
 // ---------------------------------------------------------------- KGO 1.0
 
-function isOwnOrigin(origin) {
-  return origin === `http://localhost:${PORT}` || origin === `http://127.0.0.1:${PORT}`;
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// Kuro appelle KGO depuis son service worker (identifiant non fixé, extension décompressée).
+const EXTENSION_ORIGIN_PATTERN = /^chrome-extension:\/\/[a-p]{32}$/;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function isOwnOrigin(origin, port = PORT) {
+  return origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`;
+}
+
+function isLocalHost(host, port) {
+  try {
+    const parsed = new URL(`http://${host}`);
+    return LOCAL_HOSTNAMES.has(parsed.hostname) && parsed.port === String(port);
+  } catch {
+    return false;
+  }
+}
+
+// Toute l'API : un en-tête Host étranger (rebinding DNS) est refusé, et une page
+// web d'une autre origine ne peut rien modifier, même par une requête « simple »
+// (formulaire, text/plain) qui échappe au contrôle CORS.
+function rejectUntrustedRequest(req, res) {
+  const port = req.socket.localPort;
+  const host = req.headers.host;
+  if (host && !isLocalHost(host, port)) {
+    sendJson(res, 403, { ok: false, error: "Hote non local refuse." });
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (!SAFE_METHODS.has(req.method) && origin && !isOwnOrigin(origin, port) && !EXTENSION_ORIGIN_PATTERN.test(origin)) {
+    sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
+    return true;
+  }
+  return false;
 }
 
 // Une page web ouverte dans le navigateur ne peut pas déposer de chemin local :
 // en-tête Origin étranger refusé, JSON exigé (une requête « simple » ne passe pas).
 function rejectForeignRequest(req, res) {
   const origin = req.headers.origin;
-  if (origin && !isOwnOrigin(origin)) {
+  if (origin && !isOwnOrigin(origin, req.socket.localPort)) {
     sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
     return true;
   }
@@ -2211,6 +2243,7 @@ async function handleSaveWatch(req, res) {
 
 async function requestHandler(req, res) {
   try {
+    if (rejectUntrustedRequest(req, res)) return;
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
     if (req.method === "GET" && url.pathname === "/api/status") {

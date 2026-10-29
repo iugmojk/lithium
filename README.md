@@ -69,6 +69,13 @@ Tout reste sur `127.0.0.1` :
 
 `KGO_LUMA_PORT` change le port de Luma (tests) ; par défaut 43129.
 
+Toute l'API refuse un en-tête `Host` autre que `localhost`, `127.0.0.1` ou
+`[::1]` sur le port de KGO (rebinding DNS), et toute requête `POST` ou `DELETE`
+portant un en-tête `Origin` étranger : une page web ne peut ni changer la
+configuration (chemins des outils), ni lancer, ni supprimer quoi que ce soit.
+Passent l'interface elle-même, une extension Chrome (`chrome-extension://…`,
+pour Kuro) et les clients sans `Origin` (Luma, Yoru).
+
 ### Ce qui reste à vérifier à la main
 
 Les tests automatiques encodent de vraies vidéos avec le FFmpeg fourni et font

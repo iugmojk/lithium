@@ -47,6 +47,18 @@ async function kgo(method, pathName, body, headers = {}) {
   return { status: response.status, payload: await response.json() };
 }
 
+// fetch impose son propre Host : http.request laisse simuler un navigateur piégé.
+function rawStatus(method, pathName, headers, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: kgoPort, method, path: pathName, headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 async function setUp() {
   await fs.mkdir(dataDir, { recursive: true });
   lumaServer = await listen(async (req, res) => {
@@ -271,6 +283,27 @@ subtests.push(['saving watched-folder settings after restart preserves unprocess
   } finally {
     restarted.stop();
   }
+}]);
+
+subtests.push(['a foreign web page can neither change anything nor read through DNS rebinding', async () => {
+  const before = await kgo('GET', '/api/config');
+  const evil = { origin: 'https://evil.example', 'content-type': 'text/plain' };
+  const config = JSON.stringify({ ytdlpPath: '\\\\evil\\share\\x.exe' });
+  assert.equal(await rawStatus('POST', '/api/config', evil, config), 403);
+  assert.equal(await rawStatus('POST', '/api/config', { ...evil, origin: 'null' }, config), 403);
+  assert.equal(await rawStatus('POST', '/api/watch', evil, JSON.stringify({ enabled: true, folder: dataDir })), 403);
+  assert.equal(await rawStatus('POST', '/api/jobs', { ...evil, 'content-type': 'multipart/form-data; boundary=x' }, '--x--'), 403);
+  assert.equal(await rawStatus('DELETE', '/api/jobs', { origin: 'https://evil.example' }), 403);
+  assert.deepEqual((await kgo('GET', '/api/config')).payload, before.payload);
+
+  assert.equal(await rawStatus('GET', '/api/config', { host: `evil.example:${kgoPort}` }), 403);
+  assert.equal(await rawStatus('GET', '/api/config', { host: `127.0.0.1:${kgoPort === 65535 ? 1 : kgoPort + 1}` }), 403);
+  assert.equal(await rawStatus('GET', '/api/config', { host: `localhost:${kgoPort}` }), 200);
+
+  // L'application elle-même, l'extension Kuro et les clients sans Origin (Luma, Yoru) passent.
+  assert.equal((await kgo('POST', '/api/sources/job/absent', undefined, { origin: `http://localhost:${kgoPort}` })).status, 404);
+  assert.equal((await kgo('POST', '/api/sources/job/absent', undefined, { origin: `chrome-extension://${'a'.repeat(32)}` })).status, 404);
+  assert.equal((await kgo('POST', '/api/sources/job/absent')).status, 404);
 }]);
 
 test('KGO 1.0 bridge, inbox, storage and watched folder', async (t) => {
