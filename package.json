@@ -6,7 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test tests/server.test.js tests/quality.test.js tests/ai.test.js tests/ai-integration.test.js tests/luma-mp4.test.js tests/video-studio.test.js tests/kgo-bridge.test.js"
+    "test": "node --test tests/server.test.js tests/quality.test.js tests/ai.test.js tests/ai-integration.test.js tests/luma-mp4.test.js tests/video-studio.test.js tests/kgo-bridge.test.js tests/ytdlp.test.js"
   },
   "engines": {
     "node": ">=18"

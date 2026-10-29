@@ -239,6 +239,15 @@ Le paquet winget `ImageOptim.gifski` installe une application graphique sur cett
 Pour utiliser un vrai gifski CLI, renseigne son chemin dans le panneau `Configuration moteur` de l'interface. Le CLI officiel peut recevoir un flux FFmpeg, donc l'application lui enverra des images preparees par FFmpeg au lieu de lui demander d'ouvrir directement le MP4.
 
 Pour utiliser les liens TikTok, renseigne aussi le chemin `yt-dlp.exe` dans le meme panneau si l'application ne le detecte pas automatiquement. Les liens sont acceptes uniquement depuis un domaine TikTok.
+
+TikTok casse régulièrement les anciennes versions de yt-dlp. Sous son chemin,
+`Configuration moteur` affiche la date de la version utilisée (en orange au-delà
+de 30 jours) et le bouton `Mettre à jour yt-dlp` lance sa propre mise à jour
+(`yt-dlp -U`, même canal stable ou nightly). Elle remplace l'exécutable en place,
+donc un `yt-dlp.exe` rangé dans un dossier protégé (Program Files) ou installé
+avec pip ne peut pas se mettre à jour ainsi : le message l'indique. Quand un lien
+TikTok échoue avec un yt-dlp trop ancien, l'erreur propose la mise à jour.
+Routes : `GET /api/tools/ytdlp` et `POST /api/tools/ytdlp/update`.
 # Moteur APISR et laboratoire IA (13 septembre 2026)
 
 Dans Paramètres avancés → Amélioration → IA Anime, le menu Moteur IA permet

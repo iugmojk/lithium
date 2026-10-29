@@ -7,6 +7,7 @@ const path = require("path");
 const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig, runTool } = require("./encoder");
 const lumaBridge = require("./luma-bridge");
 const { FolderWatcher } = require("./watch-folder");
+const ytdlp = require("./ytdlp");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT_DIR, "public");
@@ -706,6 +707,22 @@ async function handleSaveConfig(req, res) {
   });
 }
 
+async function handleGetYtdlp(_req, res) {
+  const { ytdlpPath } = await getToolStatus();
+  const info = ytdlpPath ? await ytdlp.getYtdlpVersion(ytdlpPath) : null;
+  sendJson(res, 200, { ok: true, ytdlp: ytdlpPath ? { path: ytdlpPath, ...info } : null });
+}
+
+async function handleUpdateYtdlp(_req, res) {
+  const { ytdlpPath } = await getToolStatus();
+  if (!ytdlpPath) {
+    sendJson(res, 404, { ok: false, error: "yt-dlp est introuvable. Configure d'abord son chemin." });
+    return;
+  }
+  const result = await ytdlp.updateYtdlp(ytdlpPath);
+  sendJson(res, result.ok ? 200 : 502, result);
+}
+
 function normalizeTikTokUrl(value) {
   let parsed = null;
   try {
@@ -1264,6 +1281,13 @@ function buildTikTokDownloadArgs(outputTemplate, url) {
     "-S", "res,fps,codec,br", "-o", outputTemplate, url];
 }
 
+// Un yt-dlp ancien est la premiere cause d'echec TikTok : le message le dit.
+async function withYtdlpHint(error, executable) {
+  const info = await ytdlp.getYtdlpVersion(executable).catch(() => null);
+  error.message += ytdlp.staleHint(info);
+  return error;
+}
+
 async function downloadTikTokVideo(url, jobDir, onProgress) {
   const tools = await getToolStatus();
   if (!tools.ytdlp) {
@@ -1323,11 +1347,14 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
       });
     });
   } catch (error) {
-    if (!isTikTokBrowserFallbackError(error)) throw error;
+    if (!isTikTokBrowserFallbackError(error)) throw await withYtdlpHint(error, tools.ytdlpPath);
     try {
       chromeDownload = await downloadTikTokWithChrome(url, jobDir, onProgress);
     } catch (chromeError) {
-      throw new Error(`TikTok bloque yt-dlp et le secours Chrome a echoue : ${chromeError.message}`);
+      throw await withYtdlpHint(
+        new Error(`TikTok bloque yt-dlp et le secours Chrome a echoue : ${chromeError.message}`),
+        tools.ytdlpPath
+      );
     }
   }
 
@@ -2258,6 +2285,16 @@ async function requestHandler(req, res) {
 
     if (req.method === "POST" && url.pathname === "/api/config") {
       await handleSaveConfig(req, res);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/tools/ytdlp") {
+      await handleGetYtdlp(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/tools/ytdlp/update") {
+      await handleUpdateYtdlp(req, res);
       return;
     }
 

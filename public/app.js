@@ -68,6 +68,8 @@ const clearYtdlpPathButton = document.querySelector("#clearYtdlpPathButton");
 const clearRealesrganPathButton = document.querySelector("#clearRealesrganPathButton");
 const gifskiConfigBadge = document.querySelector("#gifskiConfigBadge");
 const ytdlpConfigBadge = document.querySelector("#ytdlpConfigBadge");
+const ytdlpVersionText = document.querySelector("#ytdlpVersionText");
+const updateYtdlpButton = document.querySelector("#updateYtdlpButton");
 const realesrganConfigBadge = document.querySelector("#realesrganConfigBadge");
 const gifskiConfigMessage = document.querySelector("#gifskiConfigMessage");
 const animeEnhanceOption = document.querySelector("#animeEnhanceOption");
@@ -1793,6 +1795,60 @@ function renderGifskiConfig(config = {}, tools = {}, message = "", tone = "") {
 
   gifskiConfigMessage.className = tone;
   gifskiConfigMessage.textContent = message || "FFmpeg reste le moteur de base. yt-dlp sert aux liens TikTok.";
+  loadYtdlpInfo();
+}
+
+// TikTok casse regulierement les anciennes versions de yt-dlp : la date de la
+// version est affichee, et yt-dlp se met a jour lui-meme (-U).
+function renderYtdlpInfo(info, message = "", tone = "") {
+  let text = "yt-dlp absent : les liens TikTok sont indisponibles.";
+  let infoTone = "";
+  if (info && !info.version) {
+    text = "Version de yt-dlp illisible.";
+    infoTone = "warn";
+  } else if (info) {
+    const age = info.ageDays === 0 ? "aujourd'hui" : `il y a ${info.ageDays} jour${info.ageDays > 1 ? "s" : ""}`;
+    text = info.stale
+      ? `yt-dlp ${info.version}, sorti ${age} : trop ancien, TikTok risque de le bloquer.`
+      : `yt-dlp ${info.version}, sorti ${age}.`;
+    infoTone = info.stale ? "warn" : "ok";
+  }
+  ytdlpVersionText.textContent = message || text;
+  ytdlpVersionText.className = message ? tone : infoTone;
+  updateYtdlpButton.disabled = !info;
+}
+
+async function loadYtdlpInfo() {
+  try {
+    const response = await fetch("/api/tools/ytdlp", { cache: "no-store" });
+    const payload = await readJsonResponse(response, "Version de yt-dlp indisponible.");
+    if (!response.ok) throw new Error(payload.error || "Version de yt-dlp indisponible.");
+    renderYtdlpInfo(payload.ytdlp);
+  } catch (error) {
+    renderYtdlpInfo(null, error.message || "Version de yt-dlp indisponible.", "error");
+  }
+}
+
+async function updateYtdlp() {
+  updateYtdlpButton.disabled = true;
+  updateYtdlpButton.textContent = "Mise à jour...";
+  ytdlpVersionText.className = "";
+  ytdlpVersionText.textContent = "Recherche de la derniere version de yt-dlp...";
+  try {
+    const response = await fetch("/api/tools/ytdlp/update", { method: "POST" });
+    const payload = await readJsonResponse(response, "Mise a jour de yt-dlp impossible.");
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Mise a jour de yt-dlp impossible.");
+    const current = payload.after || payload.before;
+    renderYtdlpInfo(current, payload.status === "updated"
+      ? `yt-dlp mis a jour : ${payload.before?.version || "?"} → ${current?.version || "?"}.`
+      : `yt-dlp est deja a jour (${current?.version || "?"}).`, "ok");
+  } catch (error) {
+    ytdlpVersionText.className = "error";
+    ytdlpVersionText.textContent = error.message || "Mise a jour de yt-dlp impossible.";
+  } finally {
+    updateYtdlpButton.textContent = "Mettre à jour yt-dlp";
+    updateYtdlpButton.disabled = false;
+  }
 }
 
 async function loadConfig() {
@@ -2825,6 +2881,7 @@ cleanupButton.addEventListener("click", async () => {
 
 if (optimizeMoreButton) optimizeMoreButton.addEventListener("click", optimizeActiveItemMore);
 if (compareButton) compareButton.addEventListener("click", compareActiveItem);
+updateYtdlpButton.addEventListener("click", updateYtdlp);
 if (addToLumaButton) {
   addToLumaButton.addEventListener("click", () => addJobToLuma(addToLumaButton.dataset.lumaImport));
 }

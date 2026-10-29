@@ -3061,3 +3061,36 @@ legend,
   margin: 48px 0;
   text-align: center;
 }
+
+/* -------------------------------------------------------- mise à jour yt-dlp */
+
+.ytdlp-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.ytdlp-update .secondary-button {
+  min-height: 38px;
+  padding: 0 14px;
+}
+
+#ytdlpVersionText {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+#ytdlpVersionText.ok {
+  color: var(--green);
+}
+
+#ytdlpVersionText.warn {
+  color: var(--amber-ink);
+}
+
+#ytdlpVersionText.error {
+  color: var(--red);
+}
