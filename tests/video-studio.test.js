@@ -176,14 +176,21 @@ test('pingpong doubles the clip and speed halves it, as a Luma MP4', { skip: !ha
 
 test('unlimited GIF keeps the best profile without refining', { skip: !hasBundledFfmpeg }, async () => {
   await withClip('kgo-gif-unlimited-', WITH_SOUND, async (input, dir) => {
+    const events = [];
     const result = await encoder.optimizeGif(input, dir, {
-      outputFormat: 'gif', targetMiB: 'unlimited', maxFps: 12, engine: 'ffmpeg', outputBaseName: 'clip'
+      outputFormat: 'gif', targetMiB: 'unlimited', maxFps: 12, engine: 'ffmpeg', outputBaseName: 'clip',
+      onProgress: (event) => events.push(event)
     });
     assert.equal(result.ok, true);
     assert.equal(result.targetBytes, null);
     assert.equal(result.attempts.length, 1);
     assert.deepEqual([result.selected.colors, result.selected.fill], [256, null]);
     assert.equal(result.outputName, 'clip-illimite-12fps-kraken.gif');
+    // A single planned encode: the bar follows FFmpeg instead of counting a whole plan.
+    assert.ok(events.every((event) => !event.totalAttempts || event.totalAttempts === 1));
+    assert.ok(events.some((event) => /Essai 1\/1 .* : \d+ %/.test(event.message || '')));
+    const progress = events.map((event) => event.progress);
+    assert.deepEqual(progress, [...progress].sort((x, y) => x - y));
   });
 });
 

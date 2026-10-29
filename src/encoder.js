@@ -650,6 +650,15 @@ async function hasUsableFile(filePath, minBytes = 1024) {
   }
 }
 
+// Lit les lignes out_time_us de -progress et rend la derniere position en secondes.
+function progressTimeParser(onTime) {
+  return (text) => {
+    if (typeof onTime !== "function") return;
+    const matches = [...String(text).matchAll(/out_time_us=(\d+)/g)];
+    if (matches.length) onTime(Number(matches[matches.length - 1][1]) / 1e6);
+  };
+}
+
 async function runToolAllowingOutput(command, args, outputPath, options = {}) {
   try {
     return await runTool(command, args, options);
@@ -665,7 +674,7 @@ async function runToolAllowingOutput(command, args, outputPath, options = {}) {
   }
 }
 
-async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath, attempt, options) {
+async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath, attempt, options, onTime) {
   const videoFilter = buildVideoFilter({
     fps: attempt.fps,
     size: attempt.size,
@@ -679,6 +688,9 @@ async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath,
     "-hide_banner",
     "-loglevel",
     "warning",
+    "-nostats",
+    "-progress",
+    "pipe:1",
     "-y",
     ...inputArgs,
     ...FFMPEG_TOLERANT_ARGS,
@@ -689,10 +701,10 @@ async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath,
     "-loop",
     "0",
     attemptPath
-  ], attemptPath);
+  ], attemptPath, { onStdout: progressTimeParser(onTime) });
 }
 
-function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs) {
+function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
   return new Promise((resolve, reject) => {
     const ffmpeg = spawn(tools.ffmpegPath, ffmpegArgs, {
       windowsHide: true,
@@ -710,7 +722,14 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs) {
       if (stderr.length > 30000) stderr = stderr.slice(-30000);
     }
 
-    ffmpeg.stderr.on("data", collect);
+    // stdout porte les images : -progress passe par stderr, hors des erreurs gardees.
+    const parseTime = progressTimeParser(onTime);
+    ffmpeg.stderr.on("data", (chunk) => {
+      const text = chunk.toString();
+      parseTime(text);
+      const errors = text.split(/\r?\n/).filter((line) => line && !/^\w+=/.test(line));
+      if (errors.length) collect(errors.join("\n") + "\n");
+    });
     gifski.stderr.on("data", collect);
     gifski.stdout.on("data", () => {});
 
@@ -744,7 +763,7 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs) {
   });
 }
 
-async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath, attempt, options) {
+async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath, attempt, options, onTime) {
   const outputSize = normalizeOutputSize(attempt.size);
   const videoFilter = buildVideoFilter({
     fps: attempt.fps,
@@ -759,6 +778,9 @@ async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath
     "-hide_banner",
     "-loglevel",
     "warning",
+    "-nostats",
+    "-progress",
+    "pipe:2",
     "-y",
     ...inputArgs,
     ...FFMPEG_TOLERANT_ARGS,
@@ -789,7 +811,7 @@ async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath
   ];
 
   try {
-    await runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs);
+    await runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime);
   } catch (error) {
     if (await hasUsableFile(attemptPath)) return;
     throw error;
@@ -1474,7 +1496,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
   onProgress({
     stage: "plan",
     progress: 7 + enhancementProgressOffset,
-    totalAttempts: plan.length,
+    totalAttempts: unlimited ? 1 : plan.length,
     tools,
     durationSeconds,
     message: tools.gifski && (options.engine || "auto") !== "ffmpeg"
@@ -1504,23 +1526,47 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
     const palettePath = path.join(outputDir, `palette-${String(attemptNumber).padStart(2, "0")}.png`);
     const preparedVideoPath = path.join(outputDir, `gifski-source-${String(attemptNumber).padStart(2, "0")}.mp4`);
     const attemptPath = path.join(outputDir, attemptName);
-    const baseProgress = 8 + enhancementProgressOffset +
-      Math.round((index / Math.max(plan.length, 1)) * (86 - enhancementProgressOffset));
+    // Sans limite, un seul encodage est prevu : il occupe toute la barre et le
+    // total ne compte que les essais reellement lances (repli apres un echec gifski).
+    const totalAttempts = unlimited ? attemptNumber : plan.length;
+    const baseProgress = unlimited
+      ? 8 + enhancementProgressOffset
+      : 8 + enhancementProgressOffset +
+        Math.round((index / Math.max(plan.length, 1)) * (86 - enhancementProgressOffset));
+    const attemptSpan = unlimited
+      ? 96 - baseProgress
+      : Math.ceil(86 / Math.max(plan.length, 1));
+    const attemptLabel = `${attempt.refined ? "Affinage" : "Essai"} ${attemptNumber}/${totalAttempts} - ${formatAttemptLabel(attempt)}`;
 
     onProgress({
       stage: attempt.engine,
       progress: baseProgress,
       currentAttempt: attemptNumber,
-      totalAttempts: plan.length,
-      message: `${attempt.refined ? "Affinage" : "Essai"} ${attemptNumber}/${plan.length} - ${formatAttemptLabel(attempt)}`
+      totalAttempts,
+      message: attemptLabel
     });
+
+    let lastPercent = 0;
+    const onTime = (seconds) => {
+      if (!durationSeconds) return;
+      const percent = Math.min(100, Math.floor((seconds / durationSeconds) * 100));
+      if (percent < lastPercent + 5) return;
+      lastPercent = percent;
+      onProgress({
+        stage: attempt.engine,
+        progress: Math.min(96, baseProgress + Math.floor((attemptSpan * percent) / 100)),
+        currentAttempt: attemptNumber,
+        totalAttempts,
+        message: `${attemptLabel} : ${percent} %`
+      });
+    };
 
     const startedAt = Date.now();
     try {
       if (attempt.engine === "gifski") {
-        await encodeWithGifski(tools, workingInputPath, attemptPath, preparedVideoPath, attempt, encodeOptions);
+        await encodeWithGifski(tools, workingInputPath, attemptPath, preparedVideoPath, attempt, encodeOptions, onTime);
       } else {
-        await encodeWithFfmpeg(tools.ffmpegPath, workingInputPath, attemptPath, palettePath, attempt, encodeOptions);
+        await encodeWithFfmpeg(tools.ffmpegPath, workingInputPath, attemptPath, palettePath, attempt, encodeOptions, onTime);
       }
 
       const bytes = await fileSizeBytes(attemptPath);
@@ -1548,9 +1594,9 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 
       onProgress({
         stage: attempt.engine,
-        progress: Math.min(96, baseProgress + Math.ceil(86 / Math.max(plan.length, 1))),
+        progress: Math.min(96, baseProgress + attemptSpan),
         currentAttempt: attemptNumber,
-        totalAttempts: plan.length,
+        totalAttempts,
         attempt: entry,
         attempts,
         message: entry.ok
@@ -1629,7 +1675,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         stage: "fallback",
         progress: baseProgress,
         currentAttempt: attemptNumber,
-        totalAttempts: plan.length,
+        totalAttempts,
         attempt: failedEntry,
         attempts,
         message: attempt.engine === "gifski"

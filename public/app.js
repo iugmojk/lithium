@@ -624,6 +624,15 @@ const PRESETS = {
     enhancement: "off",
     allowScaleDown: false
   },
+  nzxtUnlimited: {
+    targetMiB: "unlimited",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "off",
+    allowScaleDown: false
+  },
   luma100: {
     targetMiB: "100",
     priority: "quality",
@@ -1551,8 +1560,11 @@ function updateButtonState() {
   }
   if (optimizeMoreButton) {
     const activeItem = getActiveItem();
+    // Sans limite, le GIF est deja encode au meilleur profil : rien a gagner.
+    const unlimited = activeItem && (activeItem.selected?.targetMiB || activeItem.targetMiB) === "unlimited";
     optimizeMoreButton.disabled = isBusy || !toolsReady || !activeItem || !activeItem.downloadUrl ||
-      isMp4Url(activeItem.downloadUrl) || itemMissingAi(activeItem);
+      isMp4Url(activeItem.downloadUrl) || itemMissingAi(activeItem) || unlimited;
+    optimizeMoreButton.title = unlimited ? "Deja encode au meilleur profil, sans limite de taille" : "";
   }
   if (!isBusy && missingAnimeAi && toolsReady) {
     runState.textContent = "Ce profil Luma demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
@@ -1619,9 +1631,12 @@ function updateEstimate() {
       ? " Le nettoyage reduira les artefacts avant l'encodage."
       : "";
   if (unlimited) {
-    estimateBadge.className = "good";
-    estimateBadge.textContent = "Sans limite";
-    estimatePanel.textContent = `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees au meilleur profil, sans limite de taille.${enhancementNote}`;
+    // Mesure sur des GIF 640 x 640 au meilleur profil : 60 a 155 Ko par image,
+    // environ 117 Ko en mediane. La taille reelle depend surtout du contenu.
+    const mib = (kbPerFrame) => Math.max(1, Math.round(frames * kbPerFrame / 1024));
+    estimateBadge.className = mib(117) > 300 ? "warn" : "good";
+    estimateBadge.textContent = `≈ ${mib(117)} MiB`;
+    estimatePanel.textContent = `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees au meilleur profil, sans limite de taille : autour de ${mib(117)} MiB (${mib(60)} a ${mib(160)} MiB selon l'image).${enhancementNote}`;
     return;
   }
   const pixelLoad = frames * 640 * 640;
