@@ -300,13 +300,14 @@ async function savePublicConfig(nextConfig) {
 }
 
 async function getToolStatus() {
-  const [ffmpeg, ffprobe, gifski, ytdlp, realesrgan, apisr] = await Promise.all([
+  const [ffmpeg, ffprobe, gifski, ytdlp, realesrgan, apisr, anisd] = await Promise.all([
     findExecutable("ffmpeg"),
     findExecutable("ffprobe"),
     findExecutable("gifski"),
     findExecutable("yt-dlp"),
     findExecutable("realesrgan-ncnn-vulkan"),
-    aiWorker.getApisrStatus()
+    aiWorker.getApisrStatus(),
+    aiWorker.getAnisdStatus()
   ]);
 
   return {
@@ -320,6 +321,8 @@ async function getToolStatus() {
     ytdlpPath: ytdlp,
     apisr: apisr.ready,
     apisrError: apisr.error || null,
+    anisd: anisd.ready,
+    anisdError: anisd.error || null,
     realesrgan: Boolean(realesrgan),
     realesrganPath: realesrgan
   };
@@ -841,6 +844,7 @@ function buildNativeAnimeFilter(options, fps) {
 async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress) {
   const aiModel = aiWorker.normalizeAiModel(options.aiModel);
   if (aiModel === "apisr" && !tools.apisr) throw new Error("APISR CUDA est indisponible. Verifie tools/ai-runtime.");
+  if (aiModel === "anisd" && !tools.anisd) throw new Error("AniSD TensorRT est indisponible. Verifie tools/anisd et tools/ai-runtime.");
   if (aiModel === "realesrgan" && (!tools.realesrgan || !tools.realesrganPath)) {
     throw new Error("Real-ESRGAN est requis pour le mode IA Anime.");
   }
@@ -893,6 +897,8 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
 
     if (aiModel === "apisr") {
       await runTool(aiWorker.pythonPath, ["-B", aiWorker.scriptPath, "--input", inputFramesDir, "--output", outputFramesDir, "--batch", "2"], { onStdout: aiWorker.progressParser(onProgress) });
+    } else if (aiModel === "anisd") {
+      await runTool(aiWorker.pythonPath, ["-B", aiWorker.anisdScriptPath, "--input", inputFramesDir, "--output", outputFramesDir], { onStdout: aiWorker.progressParser(onProgress, "AniSD") });
     } else {
     const modelDir = path.join(path.dirname(tools.realesrganPath), "models");
     let lastReportedPercent = -10;
@@ -1155,6 +1161,10 @@ function getTargetFill(priority) {
   return priority === "strict" ? 0.97 : 0.985;
 }
 
+function aiModelNamePart(aiModel) {
+  return aiModel === "apisr" || aiModel === "anisd" ? aiModel : "ia-anime";
+}
+
 function sanitizeOutputBaseName(value) {
   const cleaned = String(value || "kraken")
     .replace(/[^\w.\-]+/g, "_")
@@ -1168,7 +1178,7 @@ function buildFinalOutputName(inputPath, options, selected, ok) {
   const targetMiB = normalizeTargetMiB(options.targetMiB || selected.targetMiB);
   const fpsPart = selected.fps ? `${selected.fps}fps` : "autofps";
   const enhancementPart = selected.enhancement === "anime-ai"
-    ? `${selected.aiModel === "apisr" ? "apisr" : "ia-anime"}-`
+    ? `${aiModelNamePart(selected.aiModel)}-`
     : selected.enhancement === "clean"
       ? "nettoye-"
       : "";
@@ -1229,7 +1239,7 @@ function buildLumaMp4Args({ inputArgs = [], inputPath, videoFilter, outputPath }
 function buildLumaMp4OutputName(inputPath, options, selected) {
   const base = sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken");
   const enhancementPart = selected.enhancement === "anime-ai"
-    ? `${selected.aiModel === "apisr" ? "apisr" : "ia-anime"}-`
+    ? `${aiModelNamePart(selected.aiModel)}-`
     : selected.enhancement === "clean"
       ? "nettoye-"
       : "";

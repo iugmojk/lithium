@@ -23,12 +23,13 @@ await t.test('importing an invalid URL never purges a source still in a persiste
   assert.ok(response.status>=400);
   assert.equal(await fs.readFile(media,'utf8'),'preserve');
 });
-await t.test('GPU: JSON source job keeps APISR through encoding, download and history', {skip:process.env.KGO_GPU_TEST!=='1'}, async () => {
+for (const aiModel of ['apisr','anisd']) {
+await t.test(`GPU: JSON source job keeps ${aiModel} through encoding, download and history`, {skip:process.env.KGO_GPU_TEST!=='1'}, async () => {
   const dir=path.join(data,'sources','gpu');await fs.mkdir(dir,{recursive:true});
   const input=path.join(dir,'sample.mp4');
   const ff=path.resolve(__dirname,'../tools/ffmpeg/ffmpeg.exe');
   execFileSync(ff,['-v','error','-y','-f','lavfi','-i','testsrc2=size=96x64:rate=12:duration=0.5','-c:v','libx264',input],{windowsHide:true});
-  const response=await fetch(base+'/api/jobs/source',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sourceId:'gpu',fields:{enhancement:'anime-ai',aiModel:'apisr',maxFps:'12',targetMiB:'32',engine:'ffmpeg',fitMode:'contain'}})});
+  const response=await fetch(base+'/api/jobs/source',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sourceId:'gpu',fields:{enhancement:'anime-ai',aiModel,maxFps:'12',targetMiB:'32',engine:'ffmpeg',fitMode:'contain'}})});
   const payload=await response.json();assert.ok(response.ok,JSON.stringify(payload));
   let job=payload.job;
   for(let i=0;i<90 && !['complete','error','warning'].includes(job.status);i++) {
@@ -36,12 +37,13 @@ await t.test('GPU: JSON source job keeps APISR through encoding, download and hi
     job=(await (await fetch(base+`/api/jobs/${job.id}`)).json()).job;
   }
   assert.equal(job.status,'complete',job.error);
-  assert.equal(job.selected.aiModel,'apisr');assert.equal(job.selected.size,640);
+  assert.equal(job.selected.aiModel,aiModel);assert.equal(job.selected.size,640);
   const gif=await fetch(base+job.downloadUrl);assert.ok(gif.ok);
   assert.equal(Buffer.from(await gif.arrayBuffer()).subarray(0,3).toString(),'GIF');
   const manifest=JSON.parse(await fs.readFile(path.join(data,'jobs',job.id,'job.json'),'utf8'));
-  assert.equal(manifest.aiModel,'apisr');assert.equal(manifest.selected.aiModel,'apisr');
+  assert.equal(manifest.aiModel,aiModel);assert.equal(manifest.selected.aiModel,aiModel);
 });
+}
 
 } finally {
  server.closeAllConnections();

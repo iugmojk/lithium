@@ -235,9 +235,15 @@ Pour utiliser les liens TikTok, renseigne aussi le chemin `yt-dlp.exe` dans le m
 # Moteur APISR et laboratoire IA (13 septembre 2026)
 
 Dans Paramètres avancés → Amélioration → IA Anime, le menu Moteur IA permet
-de choisir APISR ×2 ou Real-ESRGAN. Le choix est conservé par entrée de file.
+de choisir APISR ×2, AniSD ×2 ou Real-ESRGAN. Le choix est conservé par entrée de file.
 Les anciens réglages continuent d'utiliser Real-ESRGAN. Le runtime CUDA propre
 à KGO se trouve dans `tools/ai-runtime` ; voir `tools/apisr/README.md`.
+
+AniSD ×2 (« fidèle max », ajouté le 29 octobre 2026) nettoie la compression sans
+redessiner les traits, là où APISR les reconstruit. Il passe par TensorRT : environ
+1,6 fois plus lent qu'APISR, et le premier usage prépare le moteur pour la carte
+(environ 45 s). Installation et licence : `tools/anisd/README.md`. Comparatif des
+modèles testés : `experiments/animesharp-20261029/`.
 
 Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
 Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.

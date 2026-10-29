@@ -159,6 +159,8 @@ let currentPreviewMode = "source";
 let queue = [];
 let currentDuration = null;
 let currentTools = {};
+// Libelles des moteurs IA ; une valeur inconnue retombe sur Real-ESRGAN comme cote serveur.
+const AI_MODEL_LABELS = { realesrgan: "Real-ESRGAN", apisr: "APISR ×2", anisd: "AniSD ×2" };
 let activeQueueId = null;
 let activeProfileName = "nzxt60";
 let currentPalette = [];
@@ -797,7 +799,7 @@ function applyEditorSettings(settings) {
   updateFpsOutput();
   setRadioValue("fitMode", next.fitMode === "contain" ? "contain" : "cover");
   setRadioValue("enhancement", next.enhancement || "off");
-  aiModelSelect.value = next.aiModel === "apisr" ? "apisr" : "realesrgan";
+  aiModelSelect.value = AI_MODEL_LABELS[next.aiModel] ? next.aiModel : "realesrgan";
   setRadioValue("outputFormat", normalizeFormatValue(next.outputFormat));
   Studio.writeFields(form, next);
   updateEnhancementUi();
@@ -1519,8 +1521,12 @@ function getRunnableQueue(items = queue) {
   return items.filter((item) => !["loading", "source-error", "done", "running", "retrying"].includes(item.status));
 }
 
+function aiModelLabel(model) {
+  return AI_MODEL_LABELS[model] || AI_MODEL_LABELS.realesrgan;
+}
+
 function aiModelReady(model) {
-  return model === "apisr" ? Boolean(currentTools.apisr) : Boolean(currentTools.realesrgan);
+  return model === "apisr" || model === "anisd" ? Boolean(currentTools[model]) : Boolean(currentTools.realesrgan);
 }
 function itemMissingAi(item) {
   return itemRequiresAnimeAi(item) && !aiModelReady(item?.settings?.aiModel);
@@ -1662,7 +1668,9 @@ function updateEnhancementUi() {
   aiModelField.hidden = mode !== "anime-ai";
   enhancementHint.classList.toggle("ai", mode === "anime-ai");
   enhancementHint.textContent = mode === "anime-ai"
-    ? (aiModelSelect.value === "apisr" ? "APISR reconstruit les traits avec ta carte NVIDIA. Compare le rendu selon la source ; les textures peuvent changer." : "Real-ESRGAN reconstruit les contours et textures avant la conversion.")
+    ? (aiModelSelect.value === "apisr" ? "APISR reconstruit les traits avec ta carte NVIDIA. Compare le rendu selon la source ; les textures peuvent changer."
+      : aiModelSelect.value === "anisd" ? "AniSD nettoie la compression sans redessiner, via TensorRT. Plus lent qu'APISR ; le premier usage prepare le moteur (environ 45 s)."
+      : "Real-ESRGAN reconstruit les contours et textures avant la conversion.")
     : mode === "clean"
       ? "Nettoyage leger des blocs, du bruit et des contours avec FFmpeg."
       : "Aucun traitement supplementaire.";
@@ -1701,7 +1709,8 @@ function renderToolStatus(tools, appVersion = "") {
     { label: "gifski", ok: tools.gifski, optional: true },
     { label: "yt-dlp", ok: tools.ytdlp, optional: true },
     { label: "Real-ESRGAN", ok: tools.realesrgan, optional: true },
-    { label: "APISR", ok: tools.apisr, optional: true }
+    { label: "APISR", ok: tools.apisr, optional: true },
+    { label: "AniSD", ok: tools.anisd, optional: true }
   ];
 
   toolStatus.innerHTML = "";
@@ -1716,10 +1725,10 @@ function renderToolStatus(tools, appVersion = "") {
   gifskiRadio.disabled = !tools.gifski;
   gifskiOption.classList.toggle("disabled", !tools.gifski);
   if (!tools.gifski && gifskiRadio.checked) autoRadio.checked = true;
-  animeEnhanceRadio.disabled = !(tools.realesrgan || tools.apisr);
+  animeEnhanceRadio.disabled = !(tools.realesrgan || tools.apisr || tools.anisd);
   for (const option of aiModelSelect.options) option.disabled = !aiModelReady(option.value);
-  animeEnhanceOption.classList.toggle("disabled", !(tools.realesrgan || tools.apisr));
-  if (!(tools.realesrgan || tools.apisr) && animeEnhanceRadio.checked && !isLumaProfile(activeProfileName)) originalEnhanceRadio.checked = true;
+  animeEnhanceOption.classList.toggle("disabled", !(tools.realesrgan || tools.apisr || tools.anisd));
+  if (!(tools.realesrgan || tools.apisr || tools.anisd) && animeEnhanceRadio.checked && !isLumaProfile(activeProfileName)) originalEnhanceRadio.checked = true;
   updateEnhancementUi();
 
   tiktokStatusBadge.className = tools.ytdlp ? "ok" : "error";
@@ -3049,7 +3058,7 @@ function renderResultStats(job) {
   appendResultStat("FPS", selected.fps ? `${selected.fps}` : "n/a");
   appendResultStat("Moteur", engine);
   appendResultStat("Profil", detail);
-  if (selected.enhancement === "anime-ai") appendResultStat("Amelioration", selected.aiModel === "apisr" ? "APISR ×2" : "Real-ESRGAN", "ok");
+  if (selected.enhancement === "anime-ai") appendResultStat("Amelioration", aiModelLabel(selected.aiModel), "ok");
   if (selected.enhancement === "clean") appendResultStat("Amelioration", "Nettoyage");
 }
 
@@ -3243,7 +3252,7 @@ function renderJob(job) {
       ? (selected.bitrateKbps ? ` - ${selected.bitrateKbps} kb/s` : ` - CRF ${selected.crf}`) + (selected.audio ? " - son" : "")
       : isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualite ${selected.quality}` : "";
     const enhancement = selected.enhancement === "anime-ai"
-      ? (selected.aiModel === "apisr" ? " - APISR ×2" : " - Real-ESRGAN")
+      ? ` - ${aiModelLabel(selected.aiModel)}`
       : selected.enhancement === "clean"
         ? " - Nettoyage"
         : "";
