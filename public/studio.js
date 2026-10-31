@@ -23,6 +23,7 @@
     barsCrop: { type: "value", fallback: "" },
     loopMode: { type: "radio", fallback: "normal" },
     crossfade: { type: "value", fallback: "0.5" },
+    interpolation: { type: "checkbox", on: "rife", off: "off", fallback: "off" },
     afterConvert: { type: "select", fallback: "none" }
   };
 

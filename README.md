@@ -2,6 +2,19 @@
 
 Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
 
+## Nouveautés de la version 1.1 (31 octobre 2026)
+
+- **Fluidifier (RIFE)** : images intermédiaires pour l'anime animé en deux ou en
+  trois (voir « Fluidification RIFE » plus bas).
+- **Comparateur côte à côte** des versions de « Comparer les IA », qui ajoute
+  aussi une version `+ RIFE` quand RIFE est installé.
+- **Mise à jour de yt-dlp** en un clic depuis `Configuration moteur`.
+- **Sécurité** : une page web ne peut plus rien modifier dans KGO (voir
+  « Contrat local »).
+
+Après la mise à jour, fermer le `node.exe` de KGO puis le relancer : l'interface
+signale « Serveur ancien » tant que l'ancien serveur tourne.
+
 ## Nouveautés de la version 1.0 (12 octobre 2026)
 
 KGO ne fait plus seulement des GIF pour l'écran du Kraken : c'est un petit
@@ -275,6 +288,26 @@ horloge commune : les GIF sont décodés avec leurs délais réels (Chrome ou Ed
 versions superposées, glisser sur l'image pour déplacer la séparation) et
 `Grille` (jusqu'à quatre). Espace lecture, ← → une image, Z zoom ×2 puis ×4 en
 pixels réels, centré sous la souris. Chaque version affiche ses FPS et sa taille.
+
+## Fluidification RIFE (31 octobre 2026)
+
+`Paramètres avancés → Amélioration → Fluidifier (RIFE)` invente les images
+manquantes jusqu'aux `FPS max` (60 au plus), avec ou sans IA Anime (après elle :
+moins d'images à agrandir). L'anime est souvent animé « en deux » ou « en trois »
+(un dessin tenu 2 ou 3 images) : KGO retire d'abord ces doublons (`mpdecimate`),
+puis RIFE crée les étapes entre deux dessins proches, aux instants exacts de la
+cadence visée. Deux dessins séparés de plus de 0,15 s (une pose) ou par un
+changement de plan (`scdet`, score ≥ 10) restent tels quels, sans fondu. Comme
+l'IA, la fluidification ne garde que l'image : le son est retiré.
+
+Outil : `rife-ncnn-vulkan` 20221029 (nihui, licence MIT) avec le modèle
+`rife-v4.6`, dans `tools/rife` (ignoré par Git ; téléchargé le 31 octobre 2026
+depuis les releases GitHub du projet, seuls l'exe, `vcomp140.dll`, le modèle et
+la licence sont gardés). Sur une RTX 4070 Ti SUPER : environ 110 images
+générées par seconde. Mesuré sur une mire « en deux » à 24 FPS : 120 images à
+60 FPS dont plus de 100 différentes, contre 24 dessins à l'origine. Le rendu sur
+un vrai anime est une affaire de goût : la version `+ RIFE` du comparateur est
+faite pour en juger.
 
 Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
 Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.

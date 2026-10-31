@@ -4,6 +4,7 @@ const fsSync = require("fs");
 const path = require("path");
 
 const aiWorker = require("./ai-worker");
+const interpolation = require("./interpolation");
 const studioTools = require("./studio");
 const videoExport = require("./video-export");
 
@@ -301,14 +302,15 @@ async function savePublicConfig(nextConfig) {
 }
 
 async function getToolStatus() {
-  const [ffmpeg, ffprobe, gifski, ytdlp, realesrgan, apisr, anisd] = await Promise.all([
+  const [ffmpeg, ffprobe, gifski, ytdlp, realesrgan, apisr, anisd, rife] = await Promise.all([
     findExecutable("ffmpeg"),
     findExecutable("ffprobe"),
     findExecutable("gifski"),
     findExecutable("yt-dlp"),
     findExecutable("realesrgan-ncnn-vulkan"),
     aiWorker.getApisrStatus(),
-    aiWorker.getAnisdStatus()
+    aiWorker.getAnisdStatus(),
+    interpolation.getRifeStatus()
   ]);
 
   return {
@@ -325,7 +327,9 @@ async function getToolStatus() {
     anisd: anisd.ready,
     anisdError: anisd.error || null,
     realesrgan: Boolean(realesrgan),
-    realesrganPath: realesrgan
+    realesrganPath: realesrgan,
+    rife: rife.ready,
+    rifePath: rife.path
   };
 }
 
@@ -1013,6 +1017,134 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
   }
 }
 
+// Fluidification RIFE, apres l'IA (moins d'images a agrandir) ou sur la source.
+// Voir interpolation.js pour le traitement des doublons, des poses et des plans.
+async function prepareInterpolatedSource(tools, inputPath, jobDir, options, onProgress, progress = { start: 4, end: 30 }) {
+  if (!tools.rife) throw new Error("RIFE est introuvable dans tools/rife.");
+  const workDir = path.join(jobDir, "interpolation");
+  const inputFramesDir = path.join(workDir, "input");
+  const rifeFramesDir = path.join(workDir, "rife");
+  const outputFramesDir = path.join(workDir, "output");
+  const interpolatedPath = path.join(workDir, "interpolated.mkv");
+  await fs.rm(workDir, { recursive: true, force: true });
+  await Promise.all([inputFramesDir, rifeFramesDir, outputFramesDir].map((dir) => fs.mkdir(dir, { recursive: true })));
+
+  // Le format d'origine d'une video ne doit pas etre recadre en carre ici.
+  const keepFrame = options.outputFormat === "video" && options.videoFrame === "original";
+  const sourceFps = Math.min(120, (await getSourceFps(tools.ffprobePath, inputPath)) || 30);
+  const targetFps = Math.max(10, Math.min(60, Number(options.maxFps) || 60));
+  const span = progress.end - progress.start;
+
+  try {
+    onProgress({ stage: "interpolate", progress: progress.start, message: "Fluidification : recherche des images en double" });
+    await runTool(tools.ffmpegPath, [
+      "-hide_banner", "-loglevel", "warning", "-y",
+      ...getFfmpegInputArgs(options),
+      ...FFMPEG_TOLERANT_ARGS,
+      "-i", inputPath,
+      "-vf", `${buildNativeAnimeFilter(keepFrame ? { ...options, fitMode: "contain" } : options, sourceFps)},${interpolation.buildDedupeFilter()}`,
+      "-fps_mode", "passthrough",
+      "-frame_pts", "1",
+      path.join("input", "frame-%08d.png")
+    ], { cwd: workDir });
+
+    const kept = interpolation.parseSceneScores(await fs.readFile(path.join(workDir, interpolation.SCORES_FILE), "utf8"));
+    if (!kept.length) throw new Error("Aucune image n'a pu etre extraite pour la fluidification.");
+    const durationSeconds = getEffectiveDuration(await getDurationSeconds(tools.ffprobePath, inputPath), options);
+    const plan = interpolation.planInterpolation({
+      kept,
+      sourceFps,
+      totalFrames: durationSeconds ? Math.round(durationSeconds * sourceFps) : 0,
+      targetFps
+    });
+
+    if (plan.needsRife) {
+      onProgress({
+        stage: "interpolate",
+        progress: progress.start + span * 0.1,
+        message: `Fluidification RIFE : ${kept.length} dessins vers ${targetFps} FPS`
+      });
+      let done = 0;
+      let lastReported = 0;
+      await runTool(tools.rifePath, [
+        "-v",
+        "-i", inputFramesDir,
+        "-o", rifeFramesDir,
+        "-n", String(plan.rifeFrameCount),
+        "-m", interpolation.RIFE_MODEL_DIR,
+        "-f", "%08d.png"
+      ], {
+        cwd: path.dirname(tools.rifePath),
+        onStderr: (text) => {
+          done += (String(text).match(/ done/g) || []).length;
+          const percent = Math.floor(done / plan.rifeFrameCount * 100);
+          if (percent < lastReported + 10) return;
+          lastReported = percent;
+          onProgress({
+            stage: "interpolate",
+            progress: progress.start + span * (0.1 + 0.75 * percent / 100),
+            message: `Fluidification RIFE : ${percent}%`
+          });
+        }
+      });
+    }
+
+    // Sequence finale numerotee : liens vers les dessins d'origine ou les images RIFE.
+    await Promise.all(plan.frames.map((frame, index) => {
+      const from = frame.rife
+        ? path.join(rifeFramesDir, interpolation.rifeFrameName(frame.rife))
+        : path.join(inputFramesDir, interpolation.sourceFrameName(frame.source));
+      const to = path.join(outputFramesDir, interpolation.sourceFrameName(index + 1));
+      return fs.link(from, to).catch(() => fs.copyFile(from, to));
+    }));
+
+    onProgress({ stage: "interpolate", progress: progress.end, message: "Assemblage de la source fluidifiee" });
+    await runTool(tools.ffmpegPath, [
+      "-hide_banner", "-loglevel", "warning", "-y",
+      "-framerate", String(targetFps),
+      "-start_number", "1",
+      "-i", path.join(outputFramesDir, "frame-%08d.png"),
+      "-an",
+      "-c:v", "ffv1",
+      "-level", "3",
+      "-pix_fmt", "gbrp",
+      interpolatedPath
+    ]);
+
+    await Promise.all([inputFramesDir, rifeFramesDir, outputFramesDir].map((dir) => fs.rm(dir, { recursive: true, force: true })));
+    return {
+      inputPath: interpolatedPath,
+      options: {
+        ...options,
+        startTime: "",
+        endTime: "",
+        ...(keepFrame ? {} : { cropZoom: "1", cropX: "0", cropY: "0" }),
+        maxFps: String(targetFps),
+        interpolation: "off"
+      }
+    };
+  } catch (error) {
+    await fs.rm(workDir, { recursive: true, force: true });
+    throw new Error(`Fluidification RIFE impossible: ${compactError(error)}`);
+  }
+}
+
+// Source de travail d'une conversion : IA Anime, puis fluidification, chacune en
+// option. Les deux ne gardent que les images : le son ne les traverse pas.
+async function prepareWorkingSource(tools, inputPath, jobDir, options, onProgress) {
+  let working = { inputPath, options, framesOnly: false };
+  if (normalizeEnhancement(options.enhancement) === "anime-ai") {
+    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress);
+    working = { ...prepared, framesOnly: true };
+  }
+  if (interpolation.normalizeInterpolation(options.interpolation) === "rife") {
+    const range = working.framesOnly ? { start: 31, end: 33 } : { start: 4, end: 30 };
+    const prepared = await prepareInterpolatedSource(tools, working.inputPath, jobDir, working.options, onProgress, range);
+    working = { ...prepared, framesOnly: true };
+  }
+  return working;
+}
+
 function compactError(error) {
   const lines = String(error.stderr || error.message || "Erreur inconnue")
     .split(/\r?\n/)
@@ -1293,16 +1425,13 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
     );
   }
 
-  let workingInputPath = inputPath;
-  let workingOptions = { ...options, maxFps: options.maxFps || 60, enhancement };
-  if (enhancement === "anime-ai") {
-    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
-    workingInputPath = prepared.inputPath;
-    workingOptions = prepared.options;
-  }
+  const working = await prepareWorkingSource(tools, inputPath, jobDir,
+    { ...options, maxFps: options.maxFps || 60, enhancement }, onProgress);
+  const workingInputPath = working.inputPath;
+  const workingOptions = working.options;
 
   const fps = getLumaMp4Fps(workingOptions, await getSourceFps(tools.ffprobePath, workingInputPath));
-  const progressStart = enhancement === "anime-ai" ? 34 : 8;
+  const progressStart = working.framesOnly ? 34 : 8;
   onProgress({
     stage: "x264",
     progress: progressStart,
@@ -1456,15 +1585,12 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
   const sourceDuration = await getDurationSeconds(tools.ffprobePath, inputPath);
   const durationSeconds = getEffectiveDuration(sourceDuration, options);
   const enhancement = normalizeEnhancement(options.enhancement);
-  let workingPath = inputPath;
-  let workingOptions = { ...options, maxFps: options.maxFps || 60, enhancement };
-  if (enhancement === "anime-ai") {
-    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
-    workingPath = prepared.inputPath;
-    workingOptions = prepared.options;
-  }
-  // L'IA reconstruit les images seules : le son ne la traverse pas.
-  const hasAudio = enhancement === "anime-ai"
+  const working = await prepareWorkingSource(tools, inputPath, jobDir,
+    { ...options, maxFps: options.maxFps || 60, enhancement }, onProgress);
+  const workingPath = working.inputPath;
+  const workingOptions = working.options;
+  // L'IA et la fluidification reconstruisent les images seules : le son ne les traverse pas.
+  const hasAudio = working.framesOnly
     ? false
     : options.studioApplied
       ? Boolean(options.sourceHasAudio)
@@ -1486,7 +1612,7 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
     watermarkFilter: buildWatermarkFilter(options.watermark),
     baseName: sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken"),
     hasAudio,
-    progressStart: enhancement === "anime-ai" ? 34 : 8,
+    progressStart: working.framesOnly ? 34 : 8,
     probeDimensions: tools.ffprobePath ? (file) => probeVideo(tools.ffprobePath, file) : null
   }, workingPath, jobDir, options);
 }
@@ -1513,16 +1639,12 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 
   const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
   const durationSeconds = getEffectiveDuration(sourceDurationSeconds, options);
-  let workingInputPath = inputPath;
-  let workingOptions = { ...options, enhancement };
-  if (enhancement === "anime-ai") {
-    const prepared = await prepareAnimeEnhancedSource(tools, inputPath, jobDir, workingOptions, onProgress);
-    workingInputPath = prepared.inputPath;
-    workingOptions = prepared.options;
-  }
+  const working = await prepareWorkingSource(tools, inputPath, jobDir, { ...options, enhancement }, onProgress);
+  const workingInputPath = working.inputPath;
+  const workingOptions = working.options;
   const attempts = [];
   const plan = buildAttemptPlan(workingOptions, tools);
-  const enhancementProgressOffset = enhancement === "anime-ai" ? 26 : 0;
+  const enhancementProgressOffset = working.framesOnly ? 26 : 0;
   const fitMode = workingOptions.fitMode === "contain" ? "contain" : "cover";
   const encodeOptions = {
     ...workingOptions,

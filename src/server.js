@@ -22,7 +22,7 @@ const MAX_UPLOAD_BYTES = 750 * 1024 * 1024;
 const MAX_TIKTOK_BYTES = 4 * 1024 * 1024 * 1024;
 const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
-const APP_VERSION = "2026-10-12-kgo-1.0.1";
+const APP_VERSION = "2026-10-31-kgo-1.1.0";
 const CHROME_FALLBACK_TIMEOUT_MS = 45 * 1000;
 const TIKTOK_SEARCH_TIMEOUT_MS = 55 * 1000;
 const CHROME_FALLBACK_MAX_HTML_BYTES = 24 * 1024 * 1024;
@@ -36,7 +36,7 @@ const ENCODE_FIELDS = [
   "enhancement", "aiModel", "timing", "startTime", "endTime", "cropZoom", "cropX", "cropY",
   "exportLabel", "videoCodec", "videoFrame", "videoSize", "videoQuality", "videoTargetMiB",
   "videoAudio", "speed", "brightness", "contrast", "saturation", "sharpen", "flipH", "flipV",
-  "rotate", "barsCrop", "loopMode", "crossfade", "watermark"
+  "rotate", "barsCrop", "loopMode", "crossfade", "watermark", "interpolation"
 ];
 const UNLIMITED_TARGET = "unlimited";
 const jobs = new Map();
@@ -134,6 +134,8 @@ function toPublicJob(job) {
     engine: job.engine,
     enhancement: job.enhancement || "off",
     aiModel: job.aiModel || job.fields?.aiModel || "realesrgan",
+    interpolation: job.interpolation || (job.fields?.interpolation === "rife" ? "rife" : "off"),
+    compareLabel: job.compareLabel || job.fields?.watermark || null,
     currentAttempt: job.currentAttempt,
     totalAttempts: job.totalAttempts,
     durationSeconds: job.durationSeconds,
@@ -174,6 +176,8 @@ function toHistoryEntry(job) {
     engine: publicJob.engine,
     enhancement: publicJob.enhancement,
     aiModel: publicJob.aiModel,
+    interpolation: publicJob.interpolation,
+    compareLabel: publicJob.compareLabel,
     durationSeconds: publicJob.durationSeconds,
     selected: publicJob.selected,
     downloadUrl: publicJob.downloadUrl,

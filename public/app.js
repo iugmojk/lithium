@@ -76,6 +76,8 @@ const animeEnhanceOption = document.querySelector("#animeEnhanceOption");
 const animeEnhanceRadio = document.querySelector('input[name="enhancement"][value="anime-ai"]');
 const originalEnhanceRadio = document.querySelector('input[name="enhancement"][value="off"]');
 const aiModelSelect = document.querySelector("#aiModel");
+const interpolationToggle = document.querySelector("#interpolationToggle");
+const interpolationHint = document.querySelector("#interpolationHint");
 const aiModelField = document.querySelector("#aiModelField");
 const enhancementHint = document.querySelector("#enhancementHint");
 const themeSwitch = document.querySelector("#themeSwitch");
@@ -140,7 +142,7 @@ const watchBadge = document.querySelector("#watchBadge");
 const Studio = window.KGOStudio;
 const CUSTOM_PROFILES_KEY = "kgo-custom-profiles-v1";
 
-const APP_VERSION = "2026-10-12-kgo-1.0.1";
+const APP_VERSION = "2026-10-31-kgo-1.1.0";
 const QUEUE_STORAGE_KEY = "kraken-queue-v2";
 const QUEUE_SEQUENCE_KEY = "kraken-queue-sequence-v1";
 const AUDIO_STORAGE_KEY = "kraken-audio-v1";
@@ -1680,6 +1682,7 @@ function updateEnhancementUi() {
     : mode === "clean"
       ? "Nettoyage leger des blocs, du bruit et des contours avec FFmpeg."
       : "Aucun traitement supplementaire.";
+  interpolationHint.hidden = !interpolationToggle.checked;
 }
 
 function updateCropPreview() {
@@ -1716,7 +1719,8 @@ function renderToolStatus(tools, appVersion = "") {
     { label: "yt-dlp", ok: tools.ytdlp, optional: true },
     { label: "Real-ESRGAN", ok: tools.realesrgan, optional: true },
     { label: "APISR", ok: tools.apisr, optional: true },
-    { label: "AniSD", ok: tools.anisd, optional: true }
+    { label: "AniSD", ok: tools.anisd, optional: true },
+    { label: "RIFE", ok: tools.rife, optional: true }
   ];
 
   toolStatus.innerHTML = "";
@@ -1735,6 +1739,8 @@ function renderToolStatus(tools, appVersion = "") {
   for (const option of aiModelSelect.options) option.disabled = !aiModelReady(option.value);
   animeEnhanceOption.classList.toggle("disabled", !(tools.realesrgan || tools.apisr || tools.anisd));
   if (!(tools.realesrgan || tools.apisr || tools.anisd) && animeEnhanceRadio.checked && !isLumaProfile(activeProfileName)) originalEnhanceRadio.checked = true;
+  interpolationToggle.disabled = !tools.rife;
+  if (!tools.rife) interpolationToggle.checked = false;
   updateEnhancementUi();
 
   tiktokStatusBadge.className = tools.ytdlp ? "ok" : "error";
@@ -2882,6 +2888,7 @@ cleanupButton.addEventListener("click", async () => {
 if (optimizeMoreButton) optimizeMoreButton.addEventListener("click", optimizeActiveItemMore);
 if (compareButton) compareButton.addEventListener("click", compareActiveItem);
 updateYtdlpButton.addEventListener("click", updateYtdlp);
+interpolationToggle.addEventListener("change", updateEnhancementUi);
 if (addToLumaButton) {
   addToLumaButton.addEventListener("click", () => addJobToLuma(addToLumaButton.dataset.lumaImport));
 }
@@ -3541,12 +3548,21 @@ function getCompareVariants() {
   return COMPARE_VARIANTS.filter((variant) => !variant.aiModel || aiModelReady(variant.aiModel));
 }
 
+// Une version de plus avec RIFE, sur le moteur choisi pour l'entree (ou sans IA).
+function getRifeCompareVariant(settings) {
+  if (!currentTools.rife) return [];
+  const aiModel = settings.aiModel || "realesrgan";
+  const base = (settings.enhancement === "anime-ai" && aiModelReady(aiModel)
+    && COMPARE_VARIANTS.find((variant) => variant.aiModel === aiModel)) || COMPARE_VARIANTS[0];
+  return [{ ...base, label: `${base.label} + RIFE`, interpolation: "rife" }];
+}
+
 function canCompareItem(item) {
   return Boolean(item && (item.file || item.sourceId) && !["loading", "source-error"].includes(item.status));
 }
 
 async function compareUpscalers(base, settings) {
-  const variants = getCompareVariants();
+  const variants = [...getCompareVariants(), ...getRifeCompareVariant(settings)];
   if (isBusy || !canCompareItem(base) || variants.length < 2) return;
   const baseName = getQueueName(base);
   const items = variants.map((variant) => ({
@@ -3562,7 +3578,12 @@ async function compareUpscalers(base, settings) {
     downloadUrl: null,
     selected: null,
     error: null,
-    settings: { ...settings, enhancement: variant.enhancement, aiModel: variant.aiModel || settings.aiModel || "realesrgan" }
+    settings: {
+      ...settings,
+      enhancement: variant.enhancement,
+      aiModel: variant.aiModel || settings.aiModel || "realesrgan",
+      interpolation: variant.interpolation || "off"
+    }
   }));
   queue.push(...items);
   persistQueueState();
