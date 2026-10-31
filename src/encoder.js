@@ -15,7 +15,9 @@ const FFMPEG_TOLERANT_ARGS = ["-max_error_rate", "1", "-err_detect", "ignore_err
 // Sortie MP4 pour Luma : Luma decode la video une seule fois vers son cache
 // Q565, la taille du fichier n'a donc aucune importance. Mesure sur deux clips
 // KGO a travers le pipeline Luma : CRF 12 reste a ~3 dB du plafond RGB565 de
-// l'ecran, contre ~10 dB de perte pour un GIF gifski.
+// l'ecran, contre ~10 dB de perte pour un GIF gifski. Remesure le 31/10/2026
+// sur trois clips (README, « MP4 pour Luma ») : CRF 8 ne gagne que 0,4 a 0,5 dB
+// et CRF 4 0,7 a 0,9 dB, pour un fichier 2 a 4 fois plus gros : 12 reste.
 const LUMA_MP4_CRF = 12;
 // 4:4:4 ne gagne que ~0,5 dB face a une reference RVB complete, et Chrome ne
 // lit pas le H.264 4:4:4 : l'apercu <video> de KGO serait casse.

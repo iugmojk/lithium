@@ -145,6 +145,22 @@ Mesuré le 30 septembre 2026 sur trois clips passés par le vrai pipeline de Lum
 - `yuv444p` ne gagne qu'environ 0,5 dB, et Chrome ne lit pas le H.264 4:4:4
   (l'aperçu KGO serait cassé) : `yuv420p` est retenu.
 
+Remesuré le 31 octobre 2026 sur trois clips TikTok (240 images à 60 FPS, PSNR
+sur l'écran après réduction RGB565, référence : les images 640 x 640 données à
+x264) :
+
+| CRF | PSNR écran | Taille (Mio par minute) |
+|---|---|---|
+| plafond RGB565 | 41,6 à 42,8 dB | — |
+| 4 | 39,8 à 40,7 dB | 72 à 106 |
+| 8 | 39,4 à 40,5 dB | 38 à 62 |
+| **12 (retenu)** | 38,9 à 40,1 dB | 19 à 38 |
+| 16 | 38,1 à 39,6 dB | 10 à 25 |
+
+Descendre sous CRF 12 ne gagne que 0,4 à 0,9 dB, invisible à l'œil, pour un
+fichier 2 à 4 fois plus gros : CRF 12 reste. L'écart restant au plafond vient
+surtout du sous-échantillonnage 4:2:0 de la couleur, imposé par l'aperçu Chrome.
+
 Il n'y a plus de limite de durée, ni dans KGO ni dans Luma (avant le
 31 octobre 2026 : 120 s). Un long clip coûte surtout du temps d'IA et de
 l'espace disque dans le cache Kraken de Luma, environ 10 Mo par seconde à
