@@ -166,8 +166,12 @@ fichier 2 à 4 fois plus gros : CRF 12 reste. Même à CRF 4, il reste environ
 Il n'y a plus de limite de durée, ni dans KGO ni dans Luma (avant le
 31 octobre 2026 : 120 s). Un long clip coûte surtout du temps d'IA et de
 l'espace disque dans le cache Kraken de Luma, environ 10 Mo par seconde à
-60 FPS. Le rendu réel sur le Kraken (tenue des 60 FPS en streaming) n'a pas
-encore été vérifié sur le matériel.
+60 FPS.
+
+Sur le vrai Kraken (essai supervisé de Luma, 31 octobre 2026), un MP4 pour Luma
+« 60 FPS » s'affiche à **30,7 FPS** : c'est le plafond du protocole USB de
+l'écran (25 à 35 FPS selon le contenu, NZXT CAM compris). Le timing reste exact,
+Luma saute simplement les images en trop ; un GIF ne fait pas mieux.
 
 ## Options avancees
 
