@@ -158,7 +158,7 @@ encore été vérifié sur le matériel.
 - Timeline: deplace les poignees de debut/fin, navigue dans le MP4 et lis uniquement la selection en boucle avant la conversion. Le son est actif par defaut ; le bouton haut-parleur a cote de Lecture/Pause permet de le couper ou de le reactiver pour les apercus suivants dans la page. Le curseur Volume place sous les boutons regle le niveau de l'apercu : le volume et l'etat muet sont memorises dans le navigateur et repris tels quels au lancement suivant, meme apres un redemarrage. Si le navigateur bloque la lecture automatique avec son, clique sur Lecture. Les GIFs exportes restent sans son.
 - Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
 - Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
-- Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB).
+- Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB). Elle donne aussi la durée de conversion attendue, d'après la médiane des conversions terminées semblables de l'historique (même amélioration et même IA, même fluidification, GIF ou vidéo) ; sans conversion semblable, elle n'en affiche pas.
 - 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 10, 20 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
 
 ## Lancer l'application

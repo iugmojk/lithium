@@ -1606,7 +1606,48 @@ function getSelectedDuration() {
   return null;
 }
 
+// Temps de traitement par seconde de vidéo des conversions terminées semblables
+// (même amélioration et même IA, même fluidification, GIF ou vidéo) : la médiane
+// tient compte de la carte graphique de cette machine, sans table figée.
+function conversionTimeSamples(settings) {
+  const kind = (format) => (format === "luma-mp4" || format === "video" ? "video" : "gif");
+  const sameWork = (item) => (item.enhancement || "off") === settings.enhancement
+    && (settings.enhancement !== "anime-ai" || (item.aiModel || "realesrgan") === settings.aiModel)
+    && (item.interpolation || "off") === settings.interpolation;
+  const rates = (items) => items.map((item) => {
+    const elapsed = (Date.parse(item.completedAt) - Date.parse(item.startedAt)) / 1000;
+    return elapsed > 0 && item.durationSeconds > 0 ? elapsed / item.durationSeconds : null;
+  }).filter((rate) => rate !== null);
+  const done = lastHistoryItems.filter((item) => item.status === "complete" && !item.compareLabel && sameWork(item));
+  const exact = rates(done.filter((item) => kind(item.outputFormat) === kind(settings.outputFormat)));
+  return exact.length ? exact : rates(done);
+}
+
+function describeConversionTime(duration) {
+  const settings = {
+    enhancement: getCheckedValue("enhancement", isLumaProfile(activeProfileName) ? "anime-ai" : "off"),
+    aiModel: aiModelSelect.value,
+    interpolation: Studio.readFields(form).interpolation || "off",
+    outputFormat: normalizeFormatValue(getCheckedValue("outputFormat", "gif"))
+  };
+  const samples = conversionTimeSamples(settings).sort((a, b) => a - b);
+  if (!samples.length) return "";
+  const seconds = duration * samples[Math.floor(samples.length / 2)];
+  const label = seconds < 60 ? "moins d'une minute"
+    : seconds < 3600 ? `environ ${Math.round(seconds / 60)} min`
+      : `environ ${Math.floor(seconds / 3600)} h ${String(Math.round((seconds % 3600) / 60)).padStart(2, "0")}`;
+  return ` Durée estimée : ${label} (d'après ${samples.length} conversion${samples.length > 1 ? "s" : ""} semblable${samples.length > 1 ? "s" : ""}).`;
+}
+
 function updateEstimate() {
+  updateSizeEstimate();
+  const duration = getSelectedDuration();
+  if (queue.length && Number.isFinite(duration) && duration > 0) {
+    estimatePanel.textContent += describeConversionTime(duration);
+  }
+}
+
+function updateSizeEstimate() {
   const duration = getSelectedDuration();
   const fps = getMaxFpsValue();
   const targetValue = getCheckedValue("targetMiB", "60");
@@ -1938,6 +1979,7 @@ async function loadHistory() {
     const payload = await readJsonResponse(response, "Historique indisponible.");
     if (!response.ok) throw new Error(payload.error || "Historique indisponible.");
     renderHistory(payload.jobs || []);
+    updateEstimate();
   } catch {
     historyList.innerHTML = '<div class="history-empty">Historique indisponible.</div>';
   }
