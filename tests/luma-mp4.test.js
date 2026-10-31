@@ -84,17 +84,17 @@ test('Luma MP4 encodes a real 640x640 H.264 clip at exact source timing', { skip
   }
 });
 
-test('Luma MP4 refuses clips longer than Luma accepts before any work', { skip: !hasBundledFfmpeg }, async () => {
+test('Luma MP4 accepts clips longer than two minutes', { skip: !hasBundledFfmpeg }, async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kgo-luma-long-'));
   try {
     const input = path.join(dir, 'long.mp4');
-    execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=size=64x64:rate=1:duration=${encoder.LUMA_MP4_MAX_SECONDS + 5}`, '-c:v', 'libx264', input], { windowsHide: true });
+    execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=size=64x64:rate=1:duration=125', '-c:v', 'libx264', input], { windowsHide: true });
 
-    await assert.rejects(
-      encoder.optimizeGif(input, dir, { outputFormat: 'luma-mp4', enhancement: 'anime-ai' }),
-      /trop long pour Luma/
-    );
-    await assert.rejects(fs.access(path.join(dir, 'enhancement')));
+    const result = await encoder.optimizeGif(input, dir, { outputFormat: 'luma-mp4', enhancement: 'off' });
+
+    assert.equal(result.format, 'mp4');
+    const duration = Number(execFileSync(bundledFfprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', result.outputPath], { windowsHide: true, encoding: 'utf8' }));
+    assert.ok(Math.abs(duration - 125) < 1, String(duration));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

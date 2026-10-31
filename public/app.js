@@ -613,6 +613,20 @@ const PRESETS = {
     enhancement: "anime-ai",
     allowScaleDown: false
   },
+  // Réglages de la conversion du 31/10/2026 : MP4 pour Luma nettoyé par AniSD,
+  // sans fluidification RIFE.
+  lumaMp4Anisd: {
+    outputFormat: "luma-mp4",
+    targetMiB: "unlimited",
+    priority: "quality",
+    fitMode: "cover",
+    engine: "auto",
+    maxFps: "60",
+    enhancement: "anime-ai",
+    aiModel: "anisd",
+    interpolation: "off",
+    allowScaleDown: false
+  },
   nzxt32: {
     targetMiB: "32",
     priority: "quality",
@@ -751,7 +765,9 @@ function applyPreset(name) {
   setRadioValue("enhancement", preset.enhancement);
   setRadioValue("outputFormat", preset.outputFormat || "gif");
   setCheckboxValue("allowScaleDown", false);
+  if (preset.aiModel) aiModelSelect.value = preset.aiModel;
   if (preset.video) Studio.writeFields(form, { ...Studio.readFields(form), ...preset.video });
+  if (preset.interpolation) Studio.writeFields(form, { ...Studio.readFields(form), interpolation: preset.interpolation });
   maxFps.value = preset.maxFps;
   updateFpsOutput();
   updateEnhancementUi();
@@ -762,9 +778,6 @@ function applyPreset(name) {
   saveActiveItemSettings();
   updateButtonState();
 }
-
-// Limite d'import de Luma pour une video (media_frames.VIDEO_MAX_SECONDS).
-const LUMA_MP4_MAX_SECONDS = 120;
 
 // Résultat vidéo (MP4 pour Luma ou sortie vidéo) : aperçu <video>, pas <img>.
 function isMp4Url(url) {
@@ -1628,15 +1641,13 @@ function updateEstimate() {
     return;
   }
   if (getCheckedValue("outputFormat", "gif") === "luma-mp4") {
-    const tooLong = duration > LUMA_MP4_MAX_SECONDS;
-    estimateBadge.className = tooLong ? "hard" : "good";
-    estimateBadge.textContent = tooLong ? "Trop long" : "Confortable";
+    estimateBadge.className = "good";
+    estimateBadge.textContent = "Confortable";
     const aiNote = enhancement === "anime-ai"
       ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
       : "";
-    estimatePanel.textContent = tooLong
-      ? `${formatSeconds(duration)} : Luma refuse les videos de plus de ${LUMA_MP4_MAX_SECONDS} s. Reduis la selection de temps.`
-      : `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
+    estimatePanel.textContent =
+      `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
     return;
   }
   const enhancementNote = enhancement === "anime-ai"

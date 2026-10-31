@@ -110,6 +110,8 @@ Les boutons de profil donnent directement les modes de sortie courants :
 
 - `Luma MP4`: vidéo H.264 640 x 640 pour Luma, FPS de la source jusqu'à 60,
   IA d'upscale Real-ESRGAN, sans cible de taille (voir plus bas) ;
+- `Luma MP4 AniSD`: même sortie, nettoyée par AniSD ×2, sans fluidification
+  RIFE (réglages de la conversion du 31 octobre 2026) ;
 - `NZXT CAM 32`: cible 32 MiB, 60 FPS maximum, sans IA d'upscale ;
 - `NZXT CAM 60`: cible 60 MiB, 60 FPS maximum, sans IA d'upscale ;
 - `Vidéo HD`, `Partage 25 Mo` et `WebM léger`: sorties vidéo (voir plus haut) ;
@@ -143,8 +145,10 @@ Mesuré le 30 septembre 2026 sur trois clips passés par le vrai pipeline de Lum
 - `yuv444p` ne gagne qu'environ 0,5 dB, et Chrome ne lit pas le H.264 4:4:4
   (l'aperçu KGO serait cassé) : `yuv420p` est retenu.
 
-Luma refuse les vidéos de plus de 120 s ; KGO bloque ces clips avant de lancer
-l'IA. Le rendu réel sur le Kraken (tenue des 60 FPS en streaming) n'a pas
+Il n'y a plus de limite de durée, ni dans KGO ni dans Luma (avant le
+31 octobre 2026 : 120 s). Un long clip coûte surtout du temps d'IA et de
+l'espace disque dans le cache Kraken de Luma, environ 10 Mo par seconde à
+60 FPS. Le rendu réel sur le Kraken (tenue des 60 FPS en streaming) n'a pas
 encore été vérifié sur le matériel.
 
 ## Options avancees

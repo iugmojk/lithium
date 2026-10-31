@@ -20,8 +20,6 @@ const LUMA_MP4_CRF = 12;
 // 4:4:4 ne gagne que ~0,5 dB face a une reference RVB complete, et Chrome ne
 // lit pas le H.264 4:4:4 : l'apercu <video> de KGO serait casse.
 const LUMA_MP4_PIX_FMT = "yuv420p";
-// Limite d'import de Luma (media_frames.VIDEO_MAX_SECONDS).
-const LUMA_MP4_MAX_SECONDS = 120;
 const executableCache = new Map();
 let toolConfigCache = null;
 
@@ -1417,13 +1415,6 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
 
   const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
   const durationSeconds = getEffectiveDuration(sourceDurationSeconds, options);
-  // Refuser avant l'IA, qui peut prendre plusieurs minutes.
-  if (durationSeconds !== null && durationSeconds > LUMA_MP4_MAX_SECONDS + 0.05) {
-    throw new Error(
-      `Clip trop long pour Luma : ${Math.round(durationSeconds)} s (limite ${LUMA_MP4_MAX_SECONDS} s). ` +
-      "Reduis la selection de temps."
-    );
-  }
 
   const working = await prepareWorkingSource(tools, inputPath, jobDir,
     { ...options, maxFps: options.maxFps || 60, enhancement }, onProgress);
@@ -1893,7 +1884,6 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 }
 
 module.exports = {
-  LUMA_MP4_MAX_SECONDS,
   encodeVideoOutput,
   getDurationSeconds,
   getSourceFps,
