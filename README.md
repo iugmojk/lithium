@@ -158,8 +158,9 @@ x264) :
 | 16 | 38,1 à 39,6 dB | 10 à 25 |
 
 Descendre sous CRF 12 ne gagne que 0,4 à 0,9 dB, invisible à l'œil, pour un
-fichier 2 à 4 fois plus gros : CRF 12 reste. L'écart restant au plafond vient
-surtout du sous-échantillonnage 4:2:0 de la couleur, imposé par l'aperçu Chrome.
+fichier 2 à 4 fois plus gros : CRF 12 reste. Même à CRF 4, il reste environ
+2 dB jusqu'au plafond ; le 4:2:0 n'en explique qu'environ 0,5 dB (mesure du
+30 septembre), le reste n'a pas été attribué.
 
 Il n'y a plus de limite de durée, ni dans KGO ni dans Luma (avant le
 31 octobre 2026 : 120 s). Un long clip coûte surtout du temps d'IA et de
