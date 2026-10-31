@@ -1567,6 +1567,7 @@ async function optimizeGif(inputPath, jobDir, options = {}) {
   if (await hasUsableFile(result.outputPath)) {
     // Intermediaires de cette conversion seulement, une fois le resultat exploitable.
     await fs.rm(path.join(jobDir, "enhancement"), { recursive: true, force: true }).catch(() => {});
+    await fs.rm(path.join(jobDir, "interpolation"), { recursive: true, force: true }).catch(() => {});
     await fs.rm(path.join(jobDir, "studio"), { recursive: true, force: true }).catch(() => {});
   }
   if (studioTools.hasStudioWork(studio)) {
@@ -1909,6 +1910,7 @@ module.exports = {
   getSizeSteps,
   normalizeOutputSize,
   prepareAnimeEnhancedSource,
+  prepareInterpolatedSource,
   getToolStatus,
   getPublicConfig,
   savePublicConfig,

@@ -57,12 +57,36 @@ test('a clip already fluid at the target rate needs no RIFE at all', () => {
   assert.deepEqual(plan.frames.map((frame) => frame.source), kept.map((frame) => frame.index));
 });
 
-test('RIFE turns a 12-drawing clip into a fluid 60 FPS Luma MP4', { skip: !canRunRife }, async () => {
+// 2 s « en deux » : 24 dessins, chacun tenu deux images à 24 FPS.
+async function withTwosClip(run) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kgo-rife-'));
   try {
     const input = path.join(dir, 'source.mp4');
     execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x640:r=12:d=2,fps=24',
       '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', input], { windowsHide: true });
+    await run(input, dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('RIFE fills the gaps between the 24 drawings of the source', { skip: !canRunRife }, async () => {
+  await withTwosClip(async (input, dir) => {
+    const tools = await encoder.getToolStatus();
+    const prepared = await encoder.prepareInterpolatedSource(tools, input, dir, { maxFps: '60' }, () => {});
+    assert.equal(prepared.options.interpolation, 'off');
+    // Source intermédiaire sans perte : presque chaque image à 60 FPS est différente.
+    const hashes = execFileSync(bundledFfmpeg, ['-v', 'error', '-i', prepared.inputPath, '-f', 'framemd5', '-'],
+      { windowsHide: true, encoding: 'utf8' })
+      .split(/\r?\n/).filter((line) => line && !line.startsWith('#')).map((line) => line.split(',').at(-1).trim());
+    assert.equal(hashes.length, 120);
+    assert.ok(new Set(hashes).size > 100, String(new Set(hashes).size));
+    await assert.rejects(fs.access(path.join(dir, 'interpolation', 'input')));
+  });
+});
+
+test('a fluid Luma MP4 comes out at 60 FPS and leaves no intermediate behind', { skip: !canRunRife }, async () => {
+  await withTwosClip(async (input, dir) => {
     const result = await encoder.optimizeGif(input, dir, {
       outputFormat: 'luma-mp4', interpolation: 'rife', maxFps: '60', outputBaseName: 'clip'
     });
@@ -70,15 +94,6 @@ test('RIFE turns a 12-drawing clip into a fluid 60 FPS Luma MP4', { skip: !canRu
     const frames = Number(execFileSync(bundledFfprobe, ['-v', 'error', '-count_frames', '-show_entries', 'stream=nb_read_frames',
       '-of', 'csv=p=0', result.outputPath], { windowsHide: true, encoding: 'utf8' }).trim());
     assert.ok(Math.abs(frames - 120) <= 2, String(frames));
-    // Source intermédiaire sans perte : 24 dessins seulement, mais presque chaque
-    // image à 60 FPS est différente une fois RIFE passé.
-    const hashes = execFileSync(bundledFfmpeg, ['-v', 'error', '-i', path.join(dir, 'interpolation', 'interpolated.mkv'),
-      '-f', 'framemd5', '-'], { windowsHide: true, encoding: 'utf8' })
-      .split(/\r?\n/).filter((line) => line && !line.startsWith('#')).map((line) => line.split(',').at(-1).trim());
-    assert.equal(hashes.length, 120);
-    assert.ok(new Set(hashes).size > 100, String(new Set(hashes).size));
-    await assert.rejects(fs.access(path.join(dir, 'interpolation', 'input')));
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
+    await assert.rejects(fs.access(path.join(dir, 'interpolation')));
+  });
 });
