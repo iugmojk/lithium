@@ -173,6 +173,37 @@ subtests.push(['new studio and video fields travel from the queue to the encoder
   assert.equal(server.resultMessage({ selected: { codecLabel: 'VP9' }, ok: true }), 'Video VP9 prete.');
 }]);
 
+subtests.push(['a send left pending while Luma was closed leaves once Luma answers', async () => {
+  const jobDir = path.join(dataDir, 'jobs', 'pending-job');
+  await fs.mkdir(path.join(jobDir, 'output'), { recursive: true });
+  await fs.writeFile(path.join(jobDir, 'output', 'clip-luma.mp4'), 'fake video');
+  const manifestPath = path.join(jobDir, 'job.json');
+  await fs.writeFile(manifestPath, JSON.stringify({
+    id: 'pending-job', status: 'complete', outputName: 'clip-luma.mp4', queueName: 'Danse',
+    luma: { status: 'pending', mode: 'add', message: 'en attente' }
+  }));
+  const imports = () => luma.requests.filter((request) => request.body?.action === 'import_media').length;
+  const before = imports();
+
+  luma.down = true;
+  try {
+    assert.equal(await server.retryPendingLumaSends(), 0);
+  } finally {
+    luma.down = false;
+  }
+  assert.equal(JSON.parse(await fs.readFile(manifestPath, 'utf8')).luma.status, 'pending');
+  assert.equal(imports(), before);
+
+  assert.equal(await server.retryPendingLumaSends(), 1);
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  assert.equal(manifest.luma.status, 'ok');
+  assert.equal(manifest.luma.mediaId, 'a'.repeat(32));
+  assert.equal(imports(), before + 1);
+  // Sent once only.
+  assert.equal(await server.retryPendingLumaSends(), 0);
+  await fs.rm(jobDir, { recursive: true, force: true });
+}]);
+
 subtests.push(['Luma can drop a local file in the inbox, browsers cannot', async () => {
   const source = path.join(dataDir, 'clip.mp4');
   await fs.writeFile(source, 'fake video');

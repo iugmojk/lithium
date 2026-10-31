@@ -216,6 +216,12 @@ ou un MP4 termine dans sa bibliotheque Medias. Le bouton attend la copie, la min
 la preparation Kraken avant de confirmer l'ajout. L'echange reste strictement
 local entre KGO et `127.0.0.1:43129`.
 
+Si Luma est fermé au moment d'un envoi automatique (`Après la conversion`),
+l'envoi reste « en attente » dans le `job.json` et part dès que Luma répond :
+KGO vérifie toutes les 15 s, et reprend au lancement les envois laissés en
+attente. Les conversions faites avant ce changement gardent leur erreur ; le
+bouton `Ajouter a Luma` de l'historique les envoie.
+
 ## Boite d'entree Kuro
 
 Depuis une fiche Kuro marquee `J'aime`, Yoru peut proposer des edits TikTok

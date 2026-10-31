@@ -2122,7 +2122,7 @@ function renderHistoryItem(item) {
       compare.addEventListener("click", () => compareHistoryItem(item));
       actions.appendChild(compare);
     }
-    if (item.luma?.status === "error") {
+    if (item.luma?.status === "error" || item.luma?.status === "pending") {
       const warning = document.createElement("small");
       warning.className = "history-luma-error";
       warning.textContent = `Luma : ${item.luma.message}`;
@@ -3374,7 +3374,7 @@ function renderJob(job) {
     if (job.luma?.status === "ok") {
       lumaImportStates.set(job.id, { status: "success", message: job.luma.message });
       runState.textContent = job.luma.message;
-    } else if (job.luma?.status === "error") {
+    } else if (job.luma?.status === "error" || job.luma?.status === "pending") {
       runState.textContent = `Conversion terminée, mais Luma : ${job.luma.message}`;
     }
     applyLumaButtonState(addToLumaButton, job.id);

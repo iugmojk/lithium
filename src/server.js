@@ -462,6 +462,48 @@ function lumaSuccess(outcome) {
   };
 }
 
+// Un envoi automatique fait pendant que Luma était fermé reste « en attente » dans
+// le job.json, et part dès que Luma répond (vérifié toutes les 15 s, et au
+// lancement de KGO pour les envois laissés en attente avant un redémarrage).
+const LUMA_RETRY_INTERVAL_MS = 15 * 1000;
+let lumaRetryRunning = false;
+
+function lumaPending(mode) {
+  return {
+    status: "pending",
+    mode,
+    message: "Luma est fermé : l'envoi partira dès son ouverture.",
+    at: new Date().toISOString()
+  };
+}
+
+async function retryPendingLumaSends() {
+  if (lumaRetryRunning) return 0;
+  lumaRetryRunning = true;
+  try {
+    const pending = (await listJobHistory()).filter((job) => job.luma?.status === "pending");
+    if (!pending.length || !(await lumaBridge.getLumaStatus()).available) return 0;
+    let sent = 0;
+    for (const job of pending) {
+      const filePath = resolveCompletedOutput(job);
+      let luma;
+      try {
+        if (!filePath) throw new Error("Le fichier resultat n'existe plus.");
+        luma = lumaSuccess(await lumaBridge.sendToLuma(filePath, job.luma.mode, lumaContext(job)));
+        sent += 1;
+      } catch (error) {
+        // Luma refermé entre-temps : on réessaiera au prochain passage.
+        if (error.lumaUnavailable) break;
+        luma = { status: "error", mode: job.luma.mode, message: error.message || "Luma indisponible.", at: new Date().toISOString() };
+      }
+      await recordLumaOutcome(job.id, luma);
+    }
+    return sent;
+  } finally {
+    lumaRetryRunning = false;
+  }
+}
+
 async function handleAddJobToLuma(req, res, jobId) {
   const body = await readJsonBody(req).catch(() => ({}));
   const requested = lumaBridge.normalizeAfterConvert(body.mode);
@@ -1808,7 +1850,9 @@ async function runJob(job) {
       const outcome = await lumaBridge.sendToLuma(result.outputPath, afterConvert, lumaContext(job));
       job.luma = lumaSuccess(outcome);
     } catch (error) {
-      job.luma = { status: "error", mode: afterConvert, message: error.message || "Luma indisponible.", at: new Date().toISOString() };
+      job.luma = error.lumaUnavailable
+        ? lumaPending(afterConvert)
+        : { status: "error", mode: afterConvert, message: error.message || "Luma indisponible.", at: new Date().toISOString() };
     }
   }
 
@@ -2457,6 +2501,8 @@ async function main() {
   await fs.mkdir(JOBS_DIR, { recursive: true });
   await fs.mkdir(SOURCES_DIR, { recursive: true });
   await folderWatcher.load();
+  setInterval(() => retryPendingLumaSends().catch(() => {}), LUMA_RETRY_INTERVAL_MS).unref();
+  retryPendingLumaSends().catch(() => {});
   const server = http.createServer(requestHandler);
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Kraken GIF Optimizer: http://localhost:${PORT}`);
@@ -2493,6 +2539,7 @@ module.exports = {
   normalizeTikTokUrl,
   parseTikTokSearchResults,
   readInbox,
+  retryPendingLumaSends,
   findChromeExecutable,
   runChromeHeadless,
   requestHandler
