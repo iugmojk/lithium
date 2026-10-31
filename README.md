@@ -181,7 +181,7 @@ Luma saute simplement les images en trop ; un GIF ne fait pas mieux.
 - Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
 - Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
 - Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB). Elle donne aussi la durée de conversion attendue, d'après la médiane des conversions terminées semblables de l'historique (même amélioration et même IA, même fluidification, GIF ou vidéo) ; sans conversion semblable, elle n'en affiche pas.
-- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 20, 10 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). gifski, lui, arrondit tout a 20 ms : ses GIF « 60 FPS » se jouent a 50 FPS (mesure le 31 octobre 2026 sur quatre GIF du 29 octobre, 49,97 FPS). Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
+- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 20, 10 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). gifski, lui, releve tout delai sous 20 ms a 20 ms : ses GIF « 60 FPS » se jouaient a 50 FPS (49,97 FPS mesures sur quatre GIF du 29 octobre 2026). Depuis le 31 octobre 2026, KGO remet ensuite la timeline exacte dans le GIF (20, 10, 20 ms...) quand toutes ses images ont garde 20 ms ; sinon il le laisse tel quel. Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
 
 ## Lancer l'application
 

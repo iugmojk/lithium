@@ -845,9 +845,70 @@ async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath
   try {
     await runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime);
   } catch (error) {
-    if (await hasUsableFile(attemptPath)) return;
-    throw error;
+    if (!(await hasUsableFile(attemptPath))) throw error;
   }
+  await fixGifskiCadence(attemptPath, attempt.fps);
+}
+
+// Positions des délais (centièmes de seconde, 2 octets) des extensions de
+// contrôle graphique d'un GIF, en suivant ses blocs plutôt qu'en cherchant des
+// octets qui pourraient aussi apparaître dans les images compressées.
+function findGifDelayOffsets(buffer) {
+  const offsets = [];
+  const skipColorTable = (position, packed) => position + ((packed & 0x80) ? 3 * (2 << (packed & 0x07)) : 0);
+  const skipSubBlocks = (position) => {
+    while (position < buffer.length && buffer[position] !== 0) position += buffer[position] + 1;
+    return position + 1;
+  };
+  if (buffer.length < 13 || buffer.toString("ascii", 0, 3) !== "GIF") return null;
+  let position = skipColorTable(13, buffer[10]);
+  while (position < buffer.length) {
+    const block = buffer[position];
+    if (block === 0x3B) return offsets;
+    if (block === 0x21) {
+      if (buffer[position + 1] === 0xF9 && buffer[position + 2] === 0x04) offsets.push(position + 4);
+      position = skipSubBlocks(position + 2);
+    } else if (block === 0x2C) {
+      position = skipColorTable(position + 10, buffer[position + 9]);
+      position = skipSubBlocks(position + 1);
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readGifDelays(buffer) {
+  const offsets = findGifDelayOffsets(buffer);
+  return offsets ? offsets.map((offset) => buffer.readUInt16LE(offset)) : null;
+}
+
+// gifski relève tout délai sous 20 ms à 20 ms : au-dessus de 50 FPS, ses GIF se
+// jouent trop lentement (60 FPS -> 50 FPS, 20 % de trop). Quand chaque image a
+// gardé ses 20 ms, on remet la timeline exacte, comme FFmpeg : 20, 10, 20 ms...
+// Luma accepte les délais de 10 ms. Tout autre cas (images fusionnées, délais
+// déjà variés au milieu) est laissé tel quel.
+function retimeClampedGif(buffer, fps) {
+  if (!(fps > 50)) return null;
+  const offsets = findGifDelayOffsets(buffer);
+  if (!offsets || offsets.length < 2) return null;
+  const delays = offsets.map((offset) => buffer.readUInt16LE(offset));
+  // gifski allonge parfois la première ou la dernière image à 30 ms.
+  const edge = (delay) => delay === 2 || delay === 3;
+  if (!edge(delays[0]) || !edge(delays.at(-1)) || delays.slice(1, -1).some((delay) => delay !== 2)) {
+    return null;
+  }
+  const output = Buffer.from(buffer);
+  offsets.forEach((offset, index) => {
+    const delay = Math.round((index + 1) * 100 / fps) - Math.round(index * 100 / fps);
+    output.writeUInt16LE(delay, offset);
+  });
+  return output;
+}
+
+async function fixGifskiCadence(gifPath, fps) {
+  const retimed = retimeClampedGif(await fs.readFile(gifPath), Number(fps));
+  if (retimed) await fs.writeFile(gifPath, retimed);
 }
 
 async function probeVideo(ffprobePath, inputPath) {
@@ -1886,6 +1947,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 }
 
 module.exports = {
+  readGifDelays,
+  retimeClampedGif,
   encodeVideoOutput,
   getDurationSeconds,
   getSourceFps,
