@@ -139,8 +139,9 @@ Mesuré le 30 septembre 2026 sur trois clips passés par le vrai pipeline de Lum
 
 - qualité d'image : environ 38 dB en MP4 contre 30 à 32 dB pour le GIF gifski,
   le plafond de l'écran étant autour de 41,5 à 42 dB ; fichier 5 à 6 fois plus léger ;
-- timing : un GIF « 60 FPS » ne peut stocker que des délais de 20 ms et se joue
-  donc à 50 FPS, 20 % plus lentement que la source ; le MP4 garde le timing
+- timing : un GIF « 60 FPS » fait par gifski ne stocke que des délais de 20 ms
+  et se joue donc à 50 FPS, 20 % plus lentement que la source (FFmpeg, lui,
+  alterne 10 et 20 ms, voir « 60 FPS » plus bas) ; le MP4 garde le timing
   exact ;
 - `yuv444p` ne gagne qu'environ 0,5 dB, et Chrome ne lit pas le H.264 4:4:4
   (l'aperçu KGO serait cassé) : `yuv420p` est retenu.
@@ -176,7 +177,7 @@ encore été vérifié sur le matériel.
 - Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
 - Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
 - Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB). Elle donne aussi la durée de conversion attendue, d'après la médiane des conversions terminées semblables de l'historique (même amélioration et même IA, même fluidification, GIF ou vidéo) ; sans conversion semblable, elle n'en affiche pas.
-- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 10, 20 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
+- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 20, 10 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). gifski, lui, arrondit tout a 20 ms : ses GIF « 60 FPS » se jouent a 50 FPS (mesure le 31 octobre 2026 sur quatre GIF du 29 octobre, 49,97 FPS). Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
 
 ## Lancer l'application
 
