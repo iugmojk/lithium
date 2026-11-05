@@ -2692,6 +2692,11 @@ legend,
 
 .after-convert {
   display: grid;
+  gap: 8px;
+}
+
+.luma-name-field[hidden] {
+  display: none !important;
 }
 
 .after-convert-field {

@@ -45,8 +45,9 @@ studio vidéo local, relié à Luma dans les deux sens.
   **scène assortie** (le média sur le Kraken, ses couleurs sur les
   ventilateurs, la RAM et le GPU) ou être **affiché tout de suite sur le
   Kraken**. Le menu `Après la conversion` fait la même chose automatiquement
-  pour chaque entrée. Luma reçoit le nom de l'entrée et sa provenance (compte
-  et lien TikTok).
+  pour chaque entrée. La case `Nom dans Luma`, sous ce menu et dans le
+  résultat, nomme le média et la scène ; vide, Luma reçoit le nom de l'entrée.
+  La provenance (compte et lien TikTok) suit dans tous les cas.
 - **Luma → KGO** : le bouton « Vers KGO » d'un média de Luma le dépose dans la
   file de KGO (lancé au besoin) pour le recadrer, l'améliorer ou le convertir.
 - **Dossier surveillé** (Paramètres avancés) : chaque nouvelle vidéo déposée

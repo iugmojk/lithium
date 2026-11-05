@@ -599,6 +599,11 @@
                   <option value="show">Afficher tout de suite sur le Kraken (scène assortie)</option>
                 </select>
               </label>
+              <label class="text-field luma-name-field" id="lumaNameField" hidden>
+                <span>Nom dans Luma</span>
+                <input id="lumaName" name="lumaName" type="text" maxlength="80" spellcheck="false"
+                  title="Nom du média et de la scène dans Luma">
+              </label>
             </div>
 
             <div class="actions">
@@ -729,6 +734,11 @@
           <div class="result-stats" id="resultStats"></div>
           <div class="result-actions">
             <button class="secondary-button" id="optimizeMoreButton" type="button">Optimiser plus</button>
+            <label class="text-field luma-name-field" id="resultLumaNameField" hidden>
+              <span>Nom dans Luma</span>
+              <input id="resultLumaName" type="text" maxlength="80" spellcheck="false"
+                title="Nom du média et de la scène dans Luma">
+            </label>
             <button class="luma-button" id="addToLumaButton" type="button" hidden>Ajouter à Luma</button>
             <button class="luma-button" id="sceneToLumaButton" type="button" hidden>Scène assortie</button>
             <button class="luma-button" id="showOnKrakenButton" type="button" hidden>Afficher sur le Kraken</button>

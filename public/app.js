@@ -112,6 +112,10 @@ const lumaStatus = document.querySelector("#lumaStatus");
 const lumaStatusText = document.querySelector("#lumaStatusText");
 const sceneToLumaButton = document.querySelector("#sceneToLumaButton");
 const showOnKrakenButton = document.querySelector("#showOnKrakenButton");
+const lumaNameField = document.querySelector("#lumaNameField");
+const lumaNameInput = document.querySelector("#lumaName");
+const resultLumaNameField = document.querySelector("#resultLumaNameField");
+const resultLumaNameInput = document.querySelector("#resultLumaName");
 const videoPanel = document.querySelector("#videoPanel");
 const videoEstimate = document.querySelector("#videoEstimate");
 const studioSettings = document.querySelector("#studioSettings");
@@ -585,9 +589,10 @@ function normalizeFormatValue(value) {
 }
 
 // Settings another source may inherit (new entries, "Même mode pour tous"): the
-// extract belongs to one clip's length, so it never carries over to another one.
+// extract belongs to one clip's length and the Luma name to one clip, so neither
+// carries over to another one.
 function getInheritableEditorSettings() {
-  return { ...getCurrentEditorSettings(), startTime: "", endTime: "" };
+  return { ...getCurrentEditorSettings(), startTime: "", endTime: "", lumaName: "" };
 }
 
 function setRadioValue(name, value) {
@@ -2206,7 +2211,7 @@ function refreshLumaButtons(jobId) {
   }
 }
 
-async function addJobToLuma(jobId, mode = "add") {
+async function addJobToLuma(jobId, mode = "add", name = "") {
   if (!jobId || lumaImportStates.get(jobId)?.status === "pending") return;
   if (mode !== "add" && lumaImportStates.get(jobId)?.status === "success") lumaImportStates.delete(jobId);
   lumaImportStates.set(jobId, {
@@ -2219,7 +2224,7 @@ async function addJobToLuma(jobId, mode = "add") {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/luma`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mode })
+      body: JSON.stringify(name ? { mode, name } : { mode })
     });
     const payload = await readJsonResponse(response, "Import Luma indisponible.");
     if (!response.ok || !payload.ok) throw new Error(payload.error || "Luma a refusé le GIF.");
@@ -2636,6 +2641,7 @@ function renameQueueItem(item, nameElement) {
       if (value) {
         item.queueName = value;
         item.name = value;
+        if (lumaNameInput && item.id === activeQueueId) lumaNameInput.placeholder = value;
         persistQueueState();
       }
     }
@@ -2943,7 +2949,7 @@ if (compareButton) compareButton.addEventListener("click", compareActiveItem);
 updateYtdlpButton.addEventListener("click", updateYtdlp);
 interpolationToggle.addEventListener("change", updateEnhancementUi);
 if (addToLumaButton) {
-  addToLumaButton.addEventListener("click", () => addJobToLuma(addToLumaButton.dataset.lumaImport));
+  addToLumaButton.addEventListener("click", () => addJobToLuma(addToLumaButton.dataset.lumaImport, "add", resultLumaName()));
 }
 
 fileInput.addEventListener("change", () => {
@@ -3413,6 +3419,11 @@ function renderJob(job) {
     sceneToLumaButton.dataset.lumaJob = job.id;
     showOnKrakenButton.hidden = false;
     showOnKrakenButton.dataset.lumaJob = job.id;
+    if (resultLumaNameField) {
+      resultLumaNameField.hidden = false;
+      resultLumaNameInput.value = job.lumaName || "";
+      resultLumaNameInput.placeholder = job.queueName || getFileLabel(job);
+    }
     if (job.luma?.status === "ok") {
       lumaImportStates.set(job.id, { status: "success", message: job.luma.message });
       runState.textContent = job.luma.message;
@@ -3808,6 +3819,12 @@ function updateStudioUi() {
       : `${value > 0 && name !== "sharpen" ? "+" : ""}${value}`;
   }
   if (crossfadeField) crossfadeField.hidden = settings.loopMode !== "crossfade";
+  if (lumaNameField) {
+    // Vide : Luma reprend le nom de l'entrée, affiché en filigrane.
+    lumaNameField.hidden = settings.afterConvert === "none";
+    const active = getActiveItem();
+    lumaNameInput.placeholder = active ? getQueueName(active) : "nom de l'entrée";
+  }
   const bits = [];
   if (Number(settings.speed) !== 1) bits.push(`×${String(settings.speed).replace(".", ",")}`);
   if (Number(settings.brightness) || Number(settings.contrast) || Number(settings.saturation)) bits.push("couleurs");
@@ -3983,8 +4000,12 @@ async function refreshLumaStatus() {
   }
 }
 
-sceneToLumaButton?.addEventListener("click", () => addJobToLuma(sceneToLumaButton.dataset.lumaJob, "scene"));
-showOnKrakenButton?.addEventListener("click", () => addJobToLuma(showOnKrakenButton.dataset.lumaJob, "show"));
+function resultLumaName() {
+  return resultLumaNameInput?.value.trim() || "";
+}
+
+sceneToLumaButton?.addEventListener("click", () => addJobToLuma(sceneToLumaButton.dataset.lumaJob, "scene", resultLumaName()));
+showOnKrakenButton?.addEventListener("click", () => addJobToLuma(showOnKrakenButton.dataset.lumaJob, "show", resultLumaName()));
 
 // Fichier déposé par Luma (« Vers KGO ») : copié dans les sources de KGO.
 async function addInboxFile(entry) {

@@ -160,6 +160,31 @@ subtests.push(['the Luma context of a job names it and keeps only web origins', 
   assert.equal(server.lumaContext({ id: 'j', sourceType: 'luma', accountName: 'Luma', queueName: 'Danse' }).origin.label, 'Danse');
 }]);
 
+subtests.push(['the name chosen for Luma names the media and the scene', async () => {
+  assert.equal(server.lumaContext({ id: 'j', queueName: 'clip_0412', lumaName: 'Frieren pluie' }).name, 'Frieren pluie');
+  assert.equal(server.lumaContext({ id: 'j', queueName: 'clip_0412', lumaName: null }).name, 'clip_0412');
+  assert.equal(server.getFieldsFromJsonBody({ fields: { lumaName: 'Frieren pluie' } }).lumaName, 'Frieren pluie');
+  assert.equal(server.getBatchMetadata({ lumaName: '  Frieren   pluie ' }).lumaName, 'Frieren pluie');
+  assert.equal(server.getBatchMetadata({ lumaName: '   ' }).lumaName, null);
+
+  // Manual button of the result: the typed name wins and is kept on the job.
+  const jobDir = path.join(dataDir, 'jobs', 'named-job');
+  await fs.mkdir(path.join(jobDir, 'output'), { recursive: true });
+  await fs.writeFile(path.join(jobDir, 'output', 'clip-luma.mp4'), 'fake video');
+  const manifestPath = path.join(jobDir, 'job.json');
+  await fs.writeFile(manifestPath, JSON.stringify({
+    id: 'named-job', status: 'complete', outputName: 'clip-luma.mp4', queueName: 'clip_0412'
+  }));
+  const sent = await kgo('POST', '/api/jobs/named-job/luma', { mode: 'scene', name: 'Frieren pluie' });
+  assert.equal(sent.status, 200);
+  const actions = luma.requests.filter((request) => request.url === '/v1/actions').slice(-2);
+  assert.equal(actions[0].body.parameters.name, 'Frieren pluie');
+  assert.equal(actions[1].body.parameters.name, 'Frieren pluie');
+  assert.equal(sent.payload.message, 'Scène « Frieren pluie » créée dans Luma.');
+  assert.equal(JSON.parse(await fs.readFile(manifestPath, 'utf8')).lumaName, 'Frieren pluie');
+  await fs.rm(jobDir, { recursive: true, force: true });
+}]);
+
 subtests.push(['new studio and video fields travel from the queue to the encoder', () => {
   const fields = server.getFieldsFromJsonBody({
     fields: { videoCodec: 'vp9', speed: '2', loopMode: 'pingpong', afterConvert: 'scene', evil: { a: 1 }, targetMiB: '60' }

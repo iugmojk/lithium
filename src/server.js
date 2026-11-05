@@ -83,7 +83,8 @@ function getBatchMetadata(fields = {}) {
     queueNumber: normalizePositiveInteger(fields.queueNumber),
     queuePosition: normalizePositiveInteger(fields.queuePosition),
     batchSize: normalizePositiveInteger(fields.batchSize),
-    queueName: normalizeBatchLabel(fields.queueName) || null
+    queueName: normalizeBatchLabel(fields.queueName) || null,
+    lumaName: normalizeBatchLabel(fields.lumaName) || null
   };
 }
 
@@ -155,6 +156,7 @@ function toPublicJob(job) {
     queuePosition: job.queuePosition || null,
     batchSize: job.batchSize || null,
     queueName: job.queueName || null,
+    lumaName: job.lumaName || null,
     origin: job.origin || null,
     luma: job.luma || null
   };
@@ -193,6 +195,7 @@ function toHistoryEntry(job) {
     queuePosition: publicJob.queuePosition,
     batchSize: publicJob.batchSize,
     queueName: publicJob.queueName,
+    lumaName: publicJob.lumaName,
     origin: publicJob.origin,
     luma: publicJob.luma
   };
@@ -423,9 +426,11 @@ function resolveCompletedOutput(job) {
   return filePath.startsWith(`${outputDir}${path.sep}`) ? filePath : null;
 }
 
+// Le nom choisi pour Luma (case sous « Après la conversion » ou du résultat)
+// nomme le média et la scène ; à défaut, le nom de l'entrée de la file.
 function lumaContext(job) {
   const outputStem = job.outputName ? path.parse(job.outputName).name : "";
-  const name = job.queueName || outputStem || "KGO";
+  const name = job.lumaName || job.queueName || outputStem || "KGO";
   const origin = { app: "kgo", job_id: String(job.id || "") };
   // Le compte n'a de sens que pour TikTok ; sinon le nom de l'entrée suffit.
   const label = (job.sourceType === "tiktok" ? job.accountName : null) || job.queueName || "";
@@ -434,10 +439,11 @@ function lumaContext(job) {
   return { name, origin };
 }
 
-async function recordLumaOutcome(jobId, luma) {
+async function recordLumaOutcome(jobId, luma, lumaName = null) {
   const live = jobs.get(jobId);
   if (live) {
     live.luma = luma;
+    if (lumaName) live.lumaName = lumaName;
     await writeJobManifest(live);
     return;
   }
@@ -447,6 +453,7 @@ async function recordLumaOutcome(jobId, luma) {
   const manifest = await readJsonFile(manifestPath);
   if (!manifest) return;
   manifest.luma = luma;
+  if (lumaName) manifest.lumaName = lumaName;
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8").catch(() => {});
 }
 
@@ -508,6 +515,7 @@ async function handleAddJobToLuma(req, res, jobId) {
   const body = await readJsonBody(req).catch(() => ({}));
   const requested = lumaBridge.normalizeAfterConvert(body.mode);
   const mode = requested === "none" ? "add" : requested;
+  const lumaName = normalizeBatchLabel(body.name) || null;
   const job = await findHistoryJob(jobId);
   const filePath = resolveCompletedOutput(job);
   if (!filePath) {
@@ -522,9 +530,10 @@ async function handleAddJobToLuma(req, res, jobId) {
     return;
   }
 
+  if (lumaName) job.lumaName = lumaName;
   const outcome = await lumaBridge.sendToLuma(filePath, mode, lumaContext(job));
   const luma = lumaSuccess(outcome);
-  await recordLumaOutcome(jobId, luma);
+  await recordLumaOutcome(jobId, luma, lumaName);
   sendJson(res, 200, {
     ok: true,
     message: luma.message,
@@ -1583,7 +1592,8 @@ function getFieldsFromJsonBody(body) {
     queueNumber: rawFields.queueNumber,
     queuePosition: rawFields.queuePosition,
     batchSize: rawFields.batchSize,
-    queueName: rawFields.queueName
+    queueName: rawFields.queueName,
+    lumaName: rawFields.lumaName
   };
 }
 
