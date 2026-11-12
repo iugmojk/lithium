@@ -103,6 +103,10 @@
                   <button class="ghost-button queue-pause-button" id="pauseQueueButton" type="button" disabled>
                     Pause
                   </button>
+                  <button class="ghost-button queue-stop-button" id="stopQueueButton" type="button" disabled
+                    title="Annuler la conversion en cours et arrêter la file">
+                    Arrêter
+                  </button>
                   <button class="ghost-button queue-mode-button" id="applyQueueModeButton" type="button" disabled>
                     Même mode pour tous
                   </button>
@@ -186,7 +190,12 @@
                 </button>
               </div>
               <div class="custom-profiles" id="customProfiles"></div>
-              <button class="ghost-button save-profile-button" id="saveProfileButton" type="button">Enregistrer ces réglages comme profil</button>
+              <div class="profile-tools">
+                <button class="ghost-button save-profile-button" id="saveProfileButton" type="button">Enregistrer ces réglages comme profil</button>
+                <button class="ghost-button" id="exportProfilesButton" type="button" title="Enregistrer les profils personnels dans un fichier JSON">Exporter les profils</button>
+                <button class="ghost-button" id="importProfilesButton" type="button" title="Ajouter les profils d'un fichier JSON exporté par KGO">Importer</button>
+                <input id="importProfilesInput" type="file" accept="application/json,.json" hidden>
+              </div>
             </section>
 
             <section class="video-panel" id="videoPanel" hidden>
@@ -543,6 +552,28 @@
               <ul class="watch-events" id="watchEvents"></ul>
             </section>
 
+            <section class="alert-panel" id="alertPanel">
+              <div class="tool-config-head">
+                <div>
+                  <p class="eyebrow">Alertes</p>
+                  <h2>Fin de file</h2>
+                </div>
+              </div>
+              <p class="watch-hint">Un petit carillon, produit par KGO avec son propre volume, signale la fin d'une file ou d'une conversion. L'onglet affiche aussi l'avancement dans son titre.</p>
+              <div class="alert-controls">
+                <label class="toggle-row">
+                  <input type="checkbox" id="chimeToggle" checked>
+                  <span>Carillon en fin de file</span>
+                </label>
+                <label class="range-field chime-volume-field">
+                  <span>Volume du carillon</span>
+                  <output id="chimeVolumeOutput">25 %</output>
+                  <input id="chimeVolume" type="range" min="0" max="100" step="5" value="25">
+                </label>
+                <button class="ghost-button" id="chimeTestButton" type="button">Écouter</button>
+              </div>
+            </section>
+
             <section class="advanced-panel">
               <div class="advanced-head">
                 <div>
@@ -760,7 +791,7 @@
                 <option value="luma-mp4">MP4 pour Luma</option>
                 <option value="video">Vidéos</option>
                 <option value="luma">Envoyés à Luma</option>
-                <option value="error">Erreurs</option>
+                <option value="error">Erreurs et annulées</option>
               </select>
               <button class="ghost-button" id="cleanupSourcesButton" type="button" title="Sources téléchargées ou reçues depuis plus de 7 jours, sauf celles de la file">Nettoyer les sources</button>
               <button class="secondary-button" id="cleanupButton" type="button">Nettoyer</button>
@@ -771,6 +802,7 @@
         </section>
       </section>
     </main>
+    <script src="/profiles.js"></script>
     <script src="/studio.js"></script>
     <script src="/compare.js"></script>
     <script src="/app.js"></script>

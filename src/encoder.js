@@ -4,6 +4,7 @@ const fsSync = require("fs");
 const path = require("path");
 
 const aiWorker = require("./ai-worker");
+const jobContext = require("./job-context");
 const interpolation = require("./interpolation");
 const studioTools = require("./studio");
 const videoExport = require("./video-export");
@@ -41,6 +42,10 @@ function execFileText(command, args, options = {}) {
 
 function runTool(command, args, options = {}) {
   return new Promise((resolve, reject) => {
+    if (jobContext.isCancelled()) {
+      reject(jobContext.cancelledError());
+      return;
+    }
     const { timeoutMs, onStdout, onStderr, ...spawnOptions } = options;
     const child = spawn(command, args, {
       windowsHide: true,
@@ -52,11 +57,14 @@ function runTool(command, args, options = {}) {
     let stderr = "";
     let settled = false;
     let timeout = null;
+    // Annulation de la conversion : l'outil est arrêté et l'erreur l'indique.
+    const stopWatchingAbort = jobContext.killOnAbort([child], (error) => finish(reject, error));
 
     function finish(callback, value) {
       if (settled) return;
       settled = true;
       if (timeout) clearTimeout(timeout);
+      stopWatchingAbort();
       callback(value);
     }
 
@@ -695,7 +703,7 @@ async function runToolAllowingOutput(command, args, outputPath, options = {}) {
   try {
     return await runTool(command, args, options);
   } catch (error) {
-    if (outputPath && await hasUsableFile(outputPath)) {
+    if (!error.cancelled && outputPath && await hasUsableFile(outputPath)) {
       return {
         stdout: error.stdout || "",
         stderr: error.stderr || error.message || "",
@@ -738,6 +746,10 @@ async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath,
 
 function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
   return new Promise((resolve, reject) => {
+    if (jobContext.isCancelled()) {
+      reject(jobContext.cancelledError());
+      return;
+    }
     const ffmpeg = spawn(tools.ffmpegPath, ffmpegArgs, {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
@@ -765,17 +777,28 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     gifski.stderr.on("data", collect);
     gifski.stdout.on("data", () => {});
 
+    // gifski arrêté (annulation, plantage) pendant que FFmpeg écrit encore : sans
+    // ces écoutes, l'EPIPE du tube non géré faisait tomber tout le serveur.
+    gifski.stdin.on("error", (error) => collect(`gifski stdin: ${error.code || error.message}\n`));
+    ffmpeg.stdout.on("error", (error) => collect(`ffmpeg stdout: ${error.code || error.message}\n`));
     ffmpeg.stdout.pipe(gifski.stdin);
 
     ffmpeg.on("error", reject);
     gifski.on("error", reject);
 
-    let ffmpegCode = null;
-    let gifskiCode = null;
+    // Un processus tué se ferme avec le code null : la fin se suit par drapeaux.
+    const closed = { ffmpeg: false, gifski: false };
+    const codes = { ffmpeg: null, gifski: null };
+    const stopWatchingAbort = jobContext.killOnAbort([ffmpeg, gifski], reject);
 
     function maybeDone() {
-      if (ffmpegCode === null || gifskiCode === null) return;
-      if (ffmpegCode === 0 && gifskiCode === 0) {
+      if (!closed.ffmpeg || !closed.gifski) return;
+      stopWatchingAbort();
+      if (jobContext.isCancelled()) {
+        reject(jobContext.cancelledError());
+        return;
+      }
+      if (codes.ffmpeg === 0 && codes.gifski === 0) {
         resolve({ stderr });
         return;
       }
@@ -785,11 +808,23 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     }
 
     ffmpeg.on("close", (code) => {
-      ffmpegCode = code;
+      closed.ffmpeg = true;
+      codes.ffmpeg = code;
       maybeDone();
     });
     gifski.on("close", (code) => {
-      gifskiCode = code;
+      closed.gifski = true;
+      codes.gifski = code;
+      // Plus personne ne lit les images : FFmpeg resterait bloqué sur son écriture.
+      if (!closed.ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) {
+        ffmpeg.stdout.unpipe(gifski.stdin);
+        ffmpeg.stdout.resume();
+        try {
+          ffmpeg.kill();
+        } catch {
+          // Déjà terminé.
+        }
+      }
       maybeDone();
     });
   });
@@ -845,7 +880,7 @@ async function encodeWithGifski(tools, inputPath, attemptPath, preparedVideoPath
   try {
     await runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime);
   } catch (error) {
-    if (!(await hasUsableFile(attemptPath))) throw error;
+    if (error.cancelled || !(await hasUsableFile(attemptPath))) throw error;
   }
   await fixGifskiCadence(attemptPath, attempt.fps);
 }
@@ -1074,6 +1109,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
     };
   } catch (error) {
     await fs.rm(workDir, { recursive: true, force: true });
+    if (error.cancelled) throw error;
     throw new Error(`Amelioration IA Anime impossible: ${compactError(error)}`);
   }
 }
@@ -1186,6 +1222,7 @@ async function prepareInterpolatedSource(tools, inputPath, jobDir, options, onPr
     };
   } catch (error) {
     await fs.rm(workDir, { recursive: true, force: true });
+    if (error.cancelled) throw error;
     throw new Error(`Fluidification RIFE impossible: ${compactError(error)}`);
   }
 }
@@ -1728,6 +1765,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
   const attemptedKeys = new Set();
 
   for (let index = 0; index < plan.length; index += 1) {
+    jobContext.throwIfCancelled();
     const attempt = plan[index];
     if (attempt.engine === "gifski" && gifskiDisabled) continue;
     const key = attemptKey(attempt);
@@ -1868,6 +1906,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         break;
       }
     } catch (error) {
+      // Une annulation arrête la conversion au lieu de passer à l'essai suivant.
+      if (error.cancelled || jobContext.isCancelled()) throw jobContext.cancelledError();
       const failedEntry = {
         index: attemptNumber,
         engine: attempt.engine,
@@ -1947,6 +1987,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
 }
 
 module.exports = {
+  runFfmpegToGifski,
   readGifDelays,
   retimeClampedGif,
   encodeVideoOutput,

@@ -1,12 +1,12 @@
 {
   "name": "kraken-gif-optimizer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Local Windows helper for converting MP4 clips into NZXT Kraken-ready GIFs.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test tests/server.test.js tests/quality.test.js tests/ai.test.js tests/ai-integration.test.js tests/luma-mp4.test.js tests/video-studio.test.js tests/kgo-bridge.test.js tests/ytdlp.test.js tests/interpolation.test.js tests/gif-cadence.test.js"
+    "test": "node --test tests/server.test.js tests/quality.test.js tests/ai.test.js tests/ai-integration.test.js tests/luma-mp4.test.js tests/video-studio.test.js tests/kgo-bridge.test.js tests/ytdlp.test.js tests/interpolation.test.js tests/gif-cadence.test.js tests/jobs-runner.test.js tests/profiles.test.js"
   },
   "engines": {
     "node": ">=18"

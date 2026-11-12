@@ -86,6 +86,7 @@ const queueTitle = document.querySelector("#queueTitle");
 const queueSummary = document.querySelector("#queueSummary");
 const queueList = document.querySelector("#queueList");
 const pauseQueueButton = document.querySelector("#pauseQueueButton");
+const stopQueueButton = document.querySelector("#stopQueueButton");
 const applyQueueModeButton = document.querySelector("#applyQueueModeButton");
 const convertQueueButton = document.querySelector("#convertQueueButton");
 const startTimeInput = document.querySelector("#startTime");
@@ -146,7 +147,7 @@ const watchBadge = document.querySelector("#watchBadge");
 const Studio = window.KGOStudio;
 const CUSTOM_PROFILES_KEY = "kgo-custom-profiles-v1";
 
-const APP_VERSION = "2026-10-31-kgo-1.1.0";
+const APP_VERSION = "2026-11-12-kgo-1.2.0";
 const QUEUE_STORAGE_KEY = "kraken-queue-v2";
 const QUEUE_SEQUENCE_KEY = "kraken-queue-sequence-v1";
 const AUDIO_STORAGE_KEY = "kraken-audio-v1";
@@ -157,6 +158,11 @@ let toolsReady = false;
 let isBusy = false;
 let queuePaused = false;
 let queuePauseResolver = null;
+// Arrêt demandé : la conversion en cours est annulée et la file s'arrête.
+let queueStopRequested = false;
+let runningJobId = null;
+// Titre de l'onglet hors conversion ; pendant une file, il porte l'avancement.
+const BASE_TITLE = document.title;
 let draggedQueueId = null;
 let previewUrl = null;
 let currentGifUrl = null;
@@ -436,6 +442,10 @@ async function resumeStoredJob(item) {
       updateQueueItem(item, { status: "error", progress: 100, detail: job.error || "Erreur", error: job.error || "Erreur" });
       return;
     }
+    if (job.status === "cancelled") {
+      updateQueueItem(item, { status: "pending", progress: 0, detail: "Annulée", jobId: null, error: null });
+      return;
+    }
     updateQueueItem(item, { status: "running", detail: job.message || "Conversion en cours", progress: job.progress || 0 });
     const finalJob = await waitForJob(job.id, item);
     mergeJobIntoQueueItem(item, finalJob);
@@ -446,6 +456,10 @@ async function resumeStoredJob(item) {
     });
     await loadHistory();
   } catch (error) {
+    if (error.cancelled) {
+      updateQueueItem(item, { status: "pending", progress: 0, detail: "Annulée", jobId: null, error: null });
+      return;
+    }
     if (/introuvable|404/i.test(error.message || "")) {
       item.jobId = null;
       item.status = item.sourceType === "file" && !item.file ? "source-error" : "pending";
@@ -1501,12 +1515,14 @@ function setProgress(value, message, title = "En cours") {
   progressPercent.textContent = `${safeValue}%`;
   progressTitle.textContent = title;
   progressMessage.textContent = message || "";
+  updateTitleProgress(safeValue);
 }
 
 function setBusy(nextBusy, message = "") {
   isBusy = nextBusy;
   runState.textContent = message;
   runState.classList.toggle("busy", isBusy);
+  if (!isBusy) document.title = BASE_TITLE;
   updateButtonState();
 }
 
@@ -1582,6 +1598,10 @@ function updateButtonState() {
       ? "Reprendre la file"
       : "Mettre la file en pause après l’élément en cours";
     pauseQueueButton.setAttribute("aria-label", pauseQueueButton.title);
+  }
+  if (stopQueueButton) {
+    stopQueueButton.disabled = !isBusy || queueStopRequested;
+    stopQueueButton.textContent = queueStopRequested ? "Arrêt..." : "Arrêter";
   }
   if (applyQueueModeButton) {
     const applicableItems = queue.filter((item) => item.status !== "loading" && item.status !== "source-error");
@@ -1998,7 +2018,7 @@ function historyMatches(item) {
       .filter(Boolean).join(" ").toLowerCase();
     if (!haystack.includes(query)) return false;
   }
-  if (filter === "error") return item.status === "error";
+  if (filter === "error") return item.status === "error" || item.status === "cancelled";
   if (filter === "luma") return item.luma?.status === "ok";
   if (filter === "gif") return /\.gif$/i.test(item.outputName || "");
   if (filter === "luma-mp4") return item.outputFormat === "luma-mp4";
@@ -2132,7 +2152,11 @@ function renderHistoryItem(item) {
     actions.className = "history-actions";
     const badge = document.createElement("span");
     badge.className = `history-badge ${item.status === "complete" ? "ok" : item.status === "error" ? "error" : ""}`;
-    badge.textContent = item.status === "complete" ? "Pret" : item.status === "error" ? "Erreur" : "En cours";
+    badge.textContent = item.status === "complete"
+      ? "Pret"
+      : item.status === "error"
+        ? (item.interrupted ? "Interrompue" : "Erreur")
+        : item.status === "cancelled" ? "Annulée" : "En cours";
     actions.appendChild(badge);
 
     if (item.downloadUrl) {
@@ -2159,6 +2183,23 @@ function renderHistoryItem(item) {
       applyLumaButtonState(lumaButton, item.id);
       lumaButton.addEventListener("click", () => addJobToLuma(item.id));
       actions.appendChild(lumaButton);
+
+      const revealButton = document.createElement("button");
+      revealButton.className = "history-preview";
+      revealButton.type = "button";
+      revealButton.title = "Ouvrir l'Explorateur sur ce fichier";
+      revealButton.textContent = "Dossier";
+      revealButton.addEventListener("click", () => revealHistoryJob(item));
+      actions.appendChild(revealButton);
+    }
+    if (item.fields && item.status !== "running" && item.status !== "queued") {
+      const reuse = document.createElement("button");
+      reuse.className = "history-preview";
+      reuse.type = "button";
+      reuse.title = "Reprendre le format, l'atelier, l'IA et l'envoi à Luma de cette conversion (sans son extrait)";
+      reuse.textContent = "Réglages";
+      reuse.addEventListener("click", () => applyHistorySettings(item));
+      actions.appendChild(reuse);
     }
     if (item.inputUrl && item.status !== "running" && item.status !== "queued") {
       const compare = document.createElement("button");
@@ -3357,6 +3398,32 @@ async function createSourceJob(item, index, total, batch = null) {
   return payload.job;
 }
 
+function cancelledJobError() {
+  const error = new Error("Conversion annulée.");
+  error.cancelled = true;
+  return error;
+}
+
+async function cancelRunningJob() {
+  if (!runningJobId) return;
+  try {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(runningJobId)}/cancel`, { method: "POST" });
+    await readJsonResponse(response, "Annulation impossible.");
+  } catch {
+    // La conversion a pu se terminer entre-temps : le suivi le dira.
+  }
+}
+
+function requestQueueStop() {
+  if (!isBusy || queueStopRequested) return;
+  queueStopRequested = true;
+  runState.textContent = "Arrêt demandé : annulation de la conversion en cours...";
+  queuePaused = false;
+  releaseQueuePause();
+  cancelRunningJob();
+  updateButtonState();
+}
+
 async function waitForJob(jobId, item) {
   while (true) {
     const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
@@ -3370,6 +3437,7 @@ async function waitForJob(jobId, item) {
 
     if (job.status === "complete") return job;
     if (job.status === "error") throw new Error(job.error || "Conversion impossible.");
+    if (job.status === "cancelled") throw cancelledJobError();
 
     const attemptCount = job.attempts?.length || 0;
     updateQueueItem(item, {
@@ -3386,10 +3454,12 @@ function renderJob(job) {
     ? "Termine"
     : job.status === "error"
       ? "Erreur"
-      : "En cours";
+      : job.status === "cancelled"
+        ? "Annulée"
+        : "En cours";
 
   setProgress(job.progress, job.message, title);
-  markSteps(job.stage, job.status === "complete" || job.status === "error");
+  markSteps(job.stage, ["complete", "error", "cancelled"].includes(job.status));
   renderAttempts(job.attempts);
 
   if (job.status === "complete" && job.downloadUrl) {
@@ -3503,13 +3573,17 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
   resultPanel.hidden = true;
   attemptsEl.innerHTML = "";
   queuePaused = false;
+  queueStopRequested = false;
+  runningJobId = null;
   releaseQueuePause();
   setBusy(true, busyLabel);
   const batch = createBatchContext(runnableQueue, batchName);
 
   let done = 0;
+  let failed = 0;
   for (let index = 0; index < runnableQueue.length; index += 1) {
     await waitForQueueResume();
+    if (queueStopRequested) break;
     const item = runnableQueue[index];
     activeQueueId = item.id;
     persistQueueState();
@@ -3519,6 +3593,10 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
 
     for (let retry = 0; retry <= QUEUE_AUTO_RETRIES; retry += 1) {
       await waitForQueueResume();
+      if (queueStopRequested) {
+        if (retry) updateQueueItem(item, { status: "pending", progress: 0, detail: "Annulée", retryCount: 0 });
+        break;
+      }
       const retryLabel = retry
         ? `Relance automatique ${retry + 1}/${QUEUE_AUTO_RETRIES + 1}`
         : "Preparation";
@@ -3538,7 +3616,11 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
         mergeJobIntoQueueItem(item, job);
         persistQueueState();
         renderJob(job);
+        runningJobId = job.id;
+        // Arrêt demandé pendant l'envoi du fichier : annuler dès que le serveur l'a reçu.
+        if (queueStopRequested) cancelRunningJob();
         const finalJob = await waitForJob(job.id, item);
+        runningJobId = null;
         const selected = finalJob.selected || {};
         done += 1;
         completed = true;
@@ -3558,7 +3640,13 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
         await loadHistory();
         break;
       } catch (error) {
-        if (retry < QUEUE_AUTO_RETRIES && shouldRetryQueueError(error, item)) {
+        runningJobId = null;
+        if (error.cancelled) {
+          updateQueueItem(item, { status: "pending", progress: 0, detail: "Annulée", retryCount: 0, jobId: null, error: null });
+          setProgress(0, "Conversion annulée.", "Annulée");
+          break;
+        }
+        if (retry < QUEUE_AUTO_RETRIES && !queueStopRequested && shouldRetryQueueError(error, item)) {
           updateQueueItem(item, {
             status: "retrying",
             detail: `${error.message || "Erreur"} · nouvelle tentative ${retry + 2}/${QUEUE_AUTO_RETRIES + 1}`,
@@ -3580,6 +3668,7 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
         });
         setProgress(100, error.message || "Erreur pendant la conversion.", "Erreur");
         markSteps("error", true);
+        failed += 1;
         break;
       }
     }
@@ -3587,9 +3676,14 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
     if (!completed) await loadHistory();
   }
 
+  const stopped = queueStopRequested;
   queuePaused = false;
+  queueStopRequested = false;
+  runningJobId = null;
   releaseQueuePause();
-  setBusy(false, `${done}/${runnableQueue.length} conversion${done > 1 ? "s" : ""} prête${done > 1 ? "s" : ""}`);
+  const summary = `${done}/${runnableQueue.length} conversion${done > 1 ? "s" : ""} prête${done > 1 ? "s" : ""}`;
+  setBusy(false, stopped ? `File arrêtée · ${summary}` : summary);
+  if (!stopped) notifyQueueFinished(done, failed);
   await loadHistory();
   loadStorage();
 }
@@ -3773,6 +3867,8 @@ form.addEventListener("submit", async (event) => {
 if (applyQueueModeButton) {
   applyQueueModeButton.addEventListener("click", applyCurrentModeToQueue);
 }
+
+stopQueueButton?.addEventListener("click", requestQueueStop);
 
 if (pauseQueueButton) {
   pauseQueueButton.addEventListener("click", toggleQueuePause);
@@ -4075,6 +4171,38 @@ async function loadStorage() {
   }
 }
 
+// Réglages d'une conversion de l'historique appliqués à l'éditeur (et à l'entrée
+// active) ; l'extrait, les bandes noires et le nom dans Luma restent ceux en cours.
+function applyHistorySettings(entry) {
+  if (isBusy || !entry?.fields) return;
+  const current = getCurrentEditorSettings();
+  applyEditorSettings({
+    ...entry.fields,
+    startTime: current.startTime,
+    endTime: current.endTime,
+    barsCrop: current.barsCrop,
+    lumaName: current.lumaName,
+    profile: ""
+  });
+  saveActiveItemSettings();
+  updateButtonState();
+  updateEstimate();
+  const target = getActiveItem() ? " à l'entrée active" : "";
+  runState.textContent = `Réglages de « ${getDisplayName(entry)} » repris${target} : ${describeSettings(entry.fields)}.`;
+}
+
+async function revealHistoryJob(entry) {
+  try {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(entry.id)}/reveal`, { method: "POST" });
+    const payload = await readJsonResponse(response, "Ouverture du dossier impossible.");
+    runState.textContent = response.ok
+      ? `Explorateur ouvert sur ${payload.outputName}.`
+      : payload.error || "Ouverture du dossier impossible.";
+  } catch (error) {
+    runState.textContent = error.message || "Ouverture du dossier impossible.";
+  }
+}
+
 async function deleteHistoryJob(item) {
   if (!window.confirm(`Supprimer « ${getDisplayName(item)} » et ses fichiers ?`)) return;
   const response = await fetch(`/api/jobs/${encodeURIComponent(item.id)}`, { method: "DELETE" });
@@ -4279,6 +4407,157 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// ----------------------------------------- export et import des profils
+
+const exportProfilesButton = document.querySelector("#exportProfilesButton");
+const importProfilesButton = document.querySelector("#importProfilesButton");
+const importProfilesInput = document.querySelector("#importProfilesInput");
+
+exportProfilesButton?.addEventListener("click", () => {
+  const profiles = readCustomProfiles();
+  if (!profiles.length) {
+    runState.textContent = "Aucun profil personnel à exporter.";
+    return;
+  }
+  const blob = new Blob([KgoProfiles.exportProfiles(profiles)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `kgo-profils-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  runState.textContent = `${profiles.length} profil${profiles.length > 1 ? "s" : ""} exporté${profiles.length > 1 ? "s" : ""}.`;
+});
+
+importProfilesButton?.addEventListener("click", () => importProfilesInput?.click());
+
+importProfilesInput?.addEventListener("change", async () => {
+  const file = importProfilesInput.files?.[0];
+  importProfilesInput.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 256 * 1024) throw new Error("Fichier trop gros pour un export de profils.");
+    const result = KgoProfiles.importProfiles(await file.text(), readCustomProfiles(), makeId);
+    writeCustomProfiles(result.profiles);
+    renderCustomProfiles();
+    const bits = [
+      result.added ? `${result.added} ajouté${result.added > 1 ? "s" : ""}` : null,
+      result.replaced ? `${result.replaced} remplacé${result.replaced > 1 ? "s" : ""}` : null,
+      result.skipped ? `${result.skipped} ignoré${result.skipped > 1 ? "s" : ""}` : null,
+      result.dropped ? `${result.dropped} au-delà de ${KgoProfiles.MAX_PROFILES} non gardé${result.dropped > 1 ? "s" : ""}` : null
+    ].filter(Boolean);
+    runState.textContent = `Profils importés : ${bits.join(", ") || "aucun changement"}.`;
+  } catch (error) {
+    runState.textContent = error.message || "Import des profils impossible.";
+  }
+});
+
+// ------------------------------------------------- alertes de fin de file
+// Carillon produit par KGO (Web Audio), avec son propre volume, 25 % par défaut :
+// ni voix ni son système. L'onglet affiche l'avancement dans son titre.
+
+const CHIME_ENABLED_KEY = "kgo-chime-enabled";
+const CHIME_VOLUME_KEY = "kgo-chime-volume";
+const chimeToggle = document.querySelector("#chimeToggle");
+const chimeVolume = document.querySelector("#chimeVolume");
+const chimeVolumeOutput = document.querySelector("#chimeVolumeOutput");
+const chimeTestButton = document.querySelector("#chimeTestButton");
+let chimeContext = null;
+
+function readChimePrefs() {
+  const prefs = { enabled: true, volume: 25 };
+  try {
+    prefs.enabled = localStorage.getItem(CHIME_ENABLED_KEY) !== "false";
+    const stored = localStorage.getItem(CHIME_VOLUME_KEY);
+    if (stored !== null && Number.isFinite(Number(stored))) prefs.volume = clampNumber(Number(stored), 0, 100);
+  } catch {
+    // Stockage indisponible : réglages par défaut.
+  }
+  return prefs;
+}
+
+function saveChimePrefs() {
+  try {
+    localStorage.setItem(CHIME_ENABLED_KEY, String(Boolean(chimeToggle?.checked)));
+    localStorage.setItem(CHIME_VOLUME_KEY, String(chimeVolume?.value ?? 25));
+  } catch {
+    // Préférence gardée pour cette page seulement.
+  }
+}
+
+function renderChimePrefs() {
+  const prefs = readChimePrefs();
+  if (chimeToggle) chimeToggle.checked = prefs.enabled;
+  if (chimeVolume) chimeVolume.value = String(prefs.volume);
+  if (chimeVolumeOutput) chimeVolumeOutput.textContent = `${prefs.volume} %`;
+  if (chimeVolume) chimeVolume.disabled = !prefs.enabled;
+  if (chimeTestButton) chimeTestButton.disabled = !prefs.enabled || prefs.volume === 0;
+}
+
+function playChime(volumePercent) {
+  const volume = clampNumber(Number(volumePercent) || 0, 0, 100) / 100;
+  if (!volume) return;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    chimeContext = chimeContext || new AudioContextClass();
+    if (chimeContext.state === "suspended") chimeContext.resume().catch(() => {});
+    const start = chimeContext.currentTime + 0.02;
+    // Deux notes douces (mi puis la), attaque brève et extinction lente.
+    for (const [frequency, offset] of [[1318.5, 0], [1760, 0.16]]) {
+      const oscillator = chimeContext.createOscillator();
+      const gain = chimeContext.createGain();
+      const at = start + offset;
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.2 * volume), at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
+      oscillator.connect(gain).connect(chimeContext.destination);
+      oscillator.start(at);
+      oscillator.stop(at + 0.95);
+    }
+  } catch {
+    // Pas de son possible : l'alerte reste visuelle.
+  }
+}
+
+function updateTitleProgress(percent) {
+  if (isBusy) document.title = `${percent} % · ${BASE_TITLE}`;
+}
+
+function restoreTitleWhenVisible() {
+  if (document.hidden) return;
+  document.removeEventListener("visibilitychange", restoreTitleWhenVisible);
+  if (!isBusy) document.title = BASE_TITLE;
+}
+
+function notifyQueueFinished(done, failed) {
+  if (!done && !failed) return;
+  const prefs = readChimePrefs();
+  if (prefs.enabled) playChime(prefs.volume);
+  if (document.hidden) {
+    document.title = `${failed ? "Erreur" : "Terminé"} · ${BASE_TITLE}`;
+    document.addEventListener("visibilitychange", restoreTitleWhenVisible);
+  }
+}
+
+chimeToggle?.addEventListener("change", () => {
+  saveChimePrefs();
+  renderChimePrefs();
+});
+chimeVolume?.addEventListener("input", () => {
+  if (chimeVolumeOutput) chimeVolumeOutput.textContent = `${chimeVolume.value} %`;
+});
+chimeVolume?.addEventListener("change", () => {
+  saveChimePrefs();
+  renderChimePrefs();
+});
+chimeTestButton?.addEventListener("click", () => playChime(readChimePrefs().volume));
+
+renderChimePrefs();
 renderCustomProfiles();
 updateStudioUi();
 updateFormatUi();

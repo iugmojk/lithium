@@ -2,6 +2,48 @@
 
 Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
 
+## Nouveautés de la version 1.2 (12 novembre 2026)
+
+- **Arrêter** (en-tête de la file) : annule la conversion en cours, IA, RIFE,
+  FFmpeg, gifski et yt-dlp compris, puis arrête la file. L'entrée revient « en
+  attente » (marquée « Annulée ») ; la conversion annulée reste dans
+  l'historique avec sa source, sans ses essais. Route :
+  `POST /api/jobs/{id}/cancel` (200 si elle attendait, 202 si elle tournait).
+- **Une conversion à la fois** : le serveur traite les conversions dans l'ordre
+  d'arrivée, dossier surveillé compris, au lieu de les lancer en parallèle sur
+  la carte graphique. Une conversion qui attend affiche « En attente : N
+  conversions avant celle-ci ».
+- **Réglages** (historique) : reprend le format, l'atelier, l'IA, la
+  fluidification et l'envoi à Luma d'une conversion passée sur l'entrée active.
+  L'extrait, les bandes noires détectées et le nom dans Luma restent ceux de
+  l'entrée. Les conversions faites avant la 1.2 n'ont pas gardé leurs réglages.
+- **Dossier** (historique) : ouvre l'Explorateur avec le fichier sélectionné
+  (`POST /api/jobs/{id}/reveal`, Windows seulement).
+- **Carillon de fin de file** (`Paramètres avancés > Alertes`) : petit carillon
+  produit par KGO, avec son propre volume (25 % par défaut), quand une file ou
+  une conversion se termine ; désactivable. Pendant une file, le titre de
+  l'onglet affiche l'avancement (`42 % · Kraken GIF Optimizer`), puis
+  « Terminé » ou « Erreur » si l'onglet était en arrière-plan.
+- **Exporter les profils / Importer** (sous les profils) : sauvegarde les
+  profils personnels dans un fichier JSON et les recharge ; un profil du même
+  nom est remplacé, douze au plus.
+
+Corrections :
+
+- Un gifski qui s'arrêtait pendant que FFmpeg lui envoyait encore des images
+  (plantage, ou annulation) faisait tomber tout le serveur (`EPIPE` non géré) ;
+  la tentative échoue maintenant proprement.
+- Une conversion coupée par la fermeture de KGO restait « En cours » pour
+  toujours et `Nettoyer` ne la supprimait pas : elle apparaît « Interrompue ».
+- `job.json` est écrit de façon atomique : un arrêt en pleine écriture ne
+  laisse plus un fichier vide, que l'historique prenait pour une ancienne
+  conversion terminée en affichant un essai intermédiaire comme résultat.
+- Une requête `Range: bytes=-N` (fin du fichier) recevait le début du fichier.
+- Une adresse mal encodée (`%E0`) donnait une erreur 500 ; un dossier voisin
+  nommé `public…` n'est plus atteignable par les fichiers statiques.
+- Un envoi trop lourd répond 413 avec la limite (750 MiB) au lieu d'une
+  erreur 500.
+
 ## Nouveautés de la version 1.1 (31 octobre 2026)
 
 - **Fluidifier (RIFE)** : images intermédiaires pour l'anime animé en deux ou en

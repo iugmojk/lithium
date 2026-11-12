@@ -5,6 +5,7 @@ const fsSync = require("fs");
 const http = require("http");
 const path = require("path");
 const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig, runTool } = require("./encoder");
+const jobContext = require("./job-context");
 const lumaBridge = require("./luma-bridge");
 const { FolderWatcher } = require("./watch-folder");
 const ytdlp = require("./ytdlp");
@@ -22,7 +23,7 @@ const MAX_UPLOAD_BYTES = 750 * 1024 * 1024;
 const MAX_TIKTOK_BYTES = 4 * 1024 * 1024 * 1024;
 const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
-const APP_VERSION = "2026-10-31-kgo-1.1.0";
+const APP_VERSION = "2026-11-12-kgo-1.2.0";
 const CHROME_FALLBACK_TIMEOUT_MS = 45 * 1000;
 const TIKTOK_SEARCH_TIMEOUT_MS = 55 * 1000;
 const CHROME_FALLBACK_MAX_HTML_BYTES = 24 * 1024 * 1024;
@@ -197,7 +198,42 @@ function toHistoryEntry(job) {
     queueName: publicJob.queueName,
     lumaName: publicJob.lumaName,
     origin: publicJob.origin,
-    luma: publicJob.luma
+    luma: publicJob.luma,
+    // Réglages de la conversion, pour les reprendre depuis l'historique.
+    fields: toSavedFields(job.fields)
+  };
+}
+
+// Seuls les réglages d'encodage et l'envoi à Luma sont gardés : pas l'extrait ni
+// les bandes noires détectées, propres à l'ancienne vidéo, ni le filigrane de la
+// comparaison des IA.
+const SAVED_FIELD_EXCLUDES = new Set(["startTime", "endTime", "barsCrop", "watermark", "exportLabel"]);
+
+function toSavedFields(fields) {
+  if (!fields || typeof fields !== "object") return null;
+  const saved = {};
+  for (const key of [...ENCODE_FIELDS, "afterConvert"]) {
+    if (SAVED_FIELD_EXCLUDES.has(key)) continue;
+    const value = fields[key];
+    if (value === undefined || value === null || typeof value === "object") continue;
+    saved[key] = String(value).slice(0, 200);
+  }
+  return Object.keys(saved).length ? saved : null;
+}
+
+// Une conversion « en cours » dans son job.json mais absente de la mémoire du
+// serveur a été interrompue par l'arrêt de KGO : elle ne finira jamais.
+const INTERRUPTED_MESSAGE = "Conversion interrompue : KGO a ete ferme pendant la conversion.";
+
+function reviveInterruptedManifest(manifest) {
+  if (manifest.status !== "running" && manifest.status !== "queued") return manifest;
+  return {
+    ...manifest,
+    status: "error",
+    ok: false,
+    error: INTERRUPTED_MESSAGE,
+    interrupted: true,
+    completedAt: manifest.completedAt || manifest.updatedAt || manifest.startedAt || null
   };
 }
 
@@ -222,6 +258,8 @@ function applyProgress(job, event) {
 function pruneOldJobs() {
   const now = Date.now();
   for (const [jobId, job] of jobs) {
+    // Une conversion qui attend son tour ou qui tourne reste suivie, même longue.
+    if (job.status === "queued" || job.status === "running") continue;
     const updatedAt = Date.parse(job.updatedAt || job.startedAt || "");
     if (Number.isFinite(updatedAt) && now - updatedAt > JOB_RETENTION_MS) {
       jobs.delete(jobId);
@@ -283,14 +321,23 @@ function resolveSourceDir(sourceId) {
   return null;
 }
 
+// Écriture atomique (fichier temporaire puis renommage) : un arrêt de KGO en
+// pleine écriture ne laisse jamais un job.json vide ou tronqué.
+async function writeJsonAtomic(filePath, value) {
+  const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(value, null, 2), "utf8");
+    await fs.rename(temporary, filePath);
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
 async function writeJobManifest(job) {
   try {
     await fs.mkdir(job.jobDir, { recursive: true });
-    await fs.writeFile(
-      path.join(job.jobDir, JOB_MANIFEST),
-      JSON.stringify(toHistoryEntry(job), null, 2),
-      "utf8"
-    );
+    await writeJsonAtomic(path.join(job.jobDir, JOB_MANIFEST), toHistoryEntry(job));
   } catch {
     // History should never stop a conversion.
   }
@@ -332,9 +379,26 @@ async function getLegacyHistoryEntry(jobId, jobDir) {
   try {
     const files = await fs.readdir(jobDir, { withFileTypes: true });
     const input = files.find((entry) => entry.isFile() && /\.mp4$/i.test(entry.name));
+    if (files.some((entry) => entry.name === JOB_MANIFEST)) {
+      // job.json présent mais illisible : conversion coupée net, jamais terminée.
+      // Ses essais intermédiaires (attempt-01.gif...) ne sont pas un résultat.
+      const stat = await fs.stat(jobDir);
+      return {
+        id: jobId,
+        status: "error",
+        ok: false,
+        inputName: input ? input.name : null,
+        inputUrl: input ? `/api/jobs/${jobId}/input` : null,
+        error: INTERRUPTED_MESSAGE,
+        interrupted: true,
+        startedAt: stat.birthtime?.toISOString?.() || null,
+        updatedAt: stat.mtime?.toISOString?.() || null,
+        completedAt: stat.mtime?.toISOString?.() || null
+      };
+    }
     const outputDir = path.join(jobDir, "output");
     const outputFiles = await fs.readdir(outputDir, { withFileTypes: true });
-    const gif = outputFiles.find((entry) => entry.isFile() && /\.gif$/i.test(entry.name));
+    const gif = outputFiles.find((entry) => entry.isFile() && /\.gif$/i.test(entry.name) && !/^attempt-\d+\.gif$/i.test(entry.name));
     if (!gif) return null;
 
     const gifPath = path.join(outputDir, gif.name);
@@ -387,7 +451,7 @@ async function listJobHistory() {
     const manifest = await readJsonFile(path.join(jobDir, JOB_MANIFEST));
     if (manifest?.id) {
       byId.set(entry.name, {
-        ...manifest,
+        ...reviveInterruptedManifest(manifest),
         inputUrl: manifest.inputUrl || (manifest.inputName ? `/api/jobs/${entry.name}/input` : null)
       });
       continue;
@@ -454,7 +518,7 @@ async function recordLumaOutcome(jobId, luma, lumaName = null) {
   if (!manifest) return;
   manifest.luma = luma;
   if (lumaName) manifest.lumaName = lumaName;
-  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8").catch(() => {});
+  await writeJsonAtomic(manifestPath, manifest).catch(() => {});
 }
 
 function lumaSuccess(outcome) {
@@ -542,6 +606,41 @@ async function handleAddJobToLuma(req, res, jobId) {
   });
 }
 
+// Ouvre l'Explorateur Windows avec le résultat sélectionné. Le chemin vient
+// toujours du dossier de la conversion, jamais de la requête.
+function defaultRevealLauncher(filePath) {
+  const child = spawn("explorer.exe", [`/select,"${filePath}"`], {
+    detached: true,
+    stdio: "ignore",
+    windowsVerbatimArguments: true
+  });
+  child.on("error", () => {});
+  child.unref();
+}
+
+let revealLauncher = defaultRevealLauncher;
+
+// Tests : remplace l'ouverture de l'Explorateur.
+function setRevealLauncher(launcher) {
+  revealLauncher = typeof launcher === "function" ? launcher : defaultRevealLauncher;
+}
+
+async function handleRevealJob(_req, res, jobId) {
+  if (process.platform !== "win32" && revealLauncher === defaultRevealLauncher) {
+    sendJson(res, 501, { ok: false, error: "Disponible seulement sous Windows." });
+    return;
+  }
+  const job = jobs.get(jobId) || await findHistoryJob(jobId);
+  const filePath = resolveCompletedOutput(job);
+  const stat = filePath ? await fs.stat(filePath).catch(() => null) : null;
+  if (!stat?.isFile()) {
+    sendJson(res, 404, { ok: false, error: "Le fichier resultat n'existe plus." });
+    return;
+  }
+  revealLauncher(filePath);
+  sendJson(res, 200, { ok: true, outputName: job.outputName });
+}
+
 async function handleLumaStatus(_req, res) {
   sendJson(res, 200, { ok: true, luma: await lumaBridge.getLumaStatus() });
 }
@@ -593,11 +692,23 @@ async function handleCleanup(req, res) {
   });
 }
 
+// Segment d'URL décodé, ou null s'il est mal encodé (« %E0 » seul, par exemple) :
+// une adresse invalide donne 403/404, jamais une erreur 500.
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 function getPublicPath(urlPath) {
   const requestPath = urlPath === "/" ? "/index.html" : urlPath;
-  const decoded = decodeURIComponent(requestPath);
+  const decoded = safeDecode(requestPath);
+  if (decoded === null || decoded.includes("\0")) return null;
   const resolved = path.resolve(PUBLIC_DIR, `.${decoded}`);
-  if (!resolved.startsWith(PUBLIC_DIR)) return null;
+  // Séparateur exigé : « public-autre » n'est pas dans « public ».
+  if (!resolved.startsWith(`${PUBLIC_DIR}${path.sep}`)) return null;
   return resolved;
 }
 
@@ -686,22 +797,34 @@ function parseMultipart(buffer, boundary) {
   return parts;
 }
 
-function readRequestBody(req) {
+function readRequestBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return new Promise((resolve, reject) => {
-    const chunks = [];
+    let chunks = [];
     let total = 0;
+    let tooLarge = false;
 
     req.on("data", (chunk) => {
+      if (tooLarge) return;
       total += chunk.length;
-      if (total > MAX_UPLOAD_BYTES) {
-        reject(new Error("Le fichier est trop lourd pour cette premiere version."));
-        req.destroy();
+      if (total > maxBytes) {
+        // La suite est lue sans être gardée : le navigateur reçoit bien le 413
+        // au lieu d'une connexion coupée.
+        tooLarge = true;
+        chunks = [];
         return;
       }
       chunks.push(chunk);
     });
 
-    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("end", () => {
+      if (!tooLarge) {
+        resolve(Buffer.concat(chunks));
+        return;
+      }
+      const error = new Error(`Fichier trop lourd : ${Math.round(maxBytes / 1024 / 1024)} MiB au plus par envoi.`);
+      error.statusCode = 413;
+      reject(error);
+    });
     req.on("error", reject);
   });
 }
@@ -714,7 +837,7 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
     req.on("data", (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        const error = new Error("Configuration trop longue.");
+        const error = new Error("Requete trop longue.");
         error.statusCode = 413;
         reject(error);
         req.destroy();
@@ -1390,10 +1513,16 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
         }
       }
 
+      const stopWatchingAbort = jobContext.killOnAbort([child], reject);
       child.stdout.on("data", collect);
       child.stderr.on("data", collect);
       child.on("error", reject);
       child.on("close", (code) => {
+        stopWatchingAbort();
+        if (jobContext.isCancelled()) {
+          reject(jobContext.cancelledError());
+          return;
+        }
         if (code === 0) {
           resolve();
           return;
@@ -1402,6 +1531,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
       });
     });
   } catch (error) {
+    if (error.cancelled) throw error;
     if (!isTikTokBrowserFallbackError(error)) throw await withYtdlpHint(error, tools.ytdlpPath);
     try {
       chromeDownload = await downloadTikTokWithChrome(url, jobDir, onProgress);
@@ -1620,55 +1750,18 @@ async function handleCreateJob(req, res) {
   const inputPath = path.join(jobDir, inputName);
   await fs.writeFile(inputPath, upload.content);
 
-  const job = {
-    id: jobId,
-    status: "queued",
-    ok: false,
-    progress: 1,
-    stage: "queued",
+  const job = createJobRecord({
+    jobId,
+    jobDir,
+    fields,
     message: "Fichier recu",
     inputName,
     inputPath,
-    sourceType: "file",
-    sourceUrl: null,
-    ...getBatchMetadata(fields),
-    jobDir,
-    targetMiB: normalizeTargetMiB(fields.targetMiB),
-    outputFormat: normalizeOutputFormat(fields.outputFormat),
-    engine: fields.engine || "auto",
-    enhancement: fields.enhancement || "off",
-    currentAttempt: 0,
-    totalAttempts: 0,
-    durationSeconds: null,
-    attempts: [],
-    selected: null,
-    downloadUrl: null,
-    outputName: null,
-    error: null,
-    tools: null,
-    fields,
-    startedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    completedAt: null
-  };
-  jobs.set(jobId, job);
-  await writeJobManifest(job);
-
-  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
-
-  setImmediate(() => {
-    runJob(job).catch((error) => {
-      updateJob(job, {
-        status: "error",
-        progress: 100,
-        stage: "error",
-        message: "Conversion arretee",
-        error: error.message || "Erreur inconnue.",
-        completedAt: new Date().toISOString()
-      });
-      writeJobManifest(job);
-    });
+    sourceType: "file"
   });
+  await registerJob(job);
+  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
+  enqueueJob(job).catch(() => {});
 }
 
 async function handleCreateUrlJob(req, res) {
@@ -1681,57 +1774,20 @@ async function handleCreateUrlJob(req, res) {
   const jobDir = path.join(JOBS_DIR, jobId);
   await fs.mkdir(jobDir, { recursive: true });
 
-  const job = {
-    id: jobId,
-    status: "queued",
-    ok: false,
-    progress: 1,
-    stage: "queued",
+  const job = createJobRecord({
+    jobId,
+    jobDir,
+    fields,
     message: "Lien TikTok recu",
     inputName: "TikTok",
-    inputPath: null,
     sourceType: "tiktok",
     sourceUrl,
     accountName: accountSlug ? displayAccountName(accountSlug) : null,
-    accountSlug: accountSlug || null,
-    ...getBatchMetadata(fields),
-    jobDir,
-    targetMiB: normalizeTargetMiB(fields.targetMiB),
-    outputFormat: normalizeOutputFormat(fields.outputFormat),
-    engine: fields.engine || "auto",
-    enhancement: fields.enhancement || "off",
-    currentAttempt: 0,
-    totalAttempts: 0,
-    durationSeconds: null,
-    attempts: [],
-    selected: null,
-    downloadUrl: null,
-    outputName: null,
-    error: null,
-    tools: null,
-    fields,
-    startedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    completedAt: null
-  };
-  jobs.set(jobId, job);
-  await writeJobManifest(job);
-
-  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
-
-  setImmediate(() => {
-    runJob(job).catch((error) => {
-      updateJob(job, {
-        status: "error",
-        progress: 100,
-        stage: "error",
-        message: "Conversion arretee",
-        error: error.message || "Erreur inconnue.",
-        completedAt: new Date().toISOString()
-      });
-      writeJobManifest(job);
-    });
+    accountSlug: accountSlug || null
   });
+  await registerJob(job);
+  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
+  enqueueJob(job).catch(() => {});
 }
 
 async function handleCreateSourceJob(req, res) {
@@ -1754,12 +1810,10 @@ async function handleCreateSourceJob(req, res) {
   const inputPath = path.join(jobDir, inputName);
   await fs.copyFile(sourcePath, inputPath);
 
-  const job = {
-    id: jobId,
-    status: "queued",
-    ok: false,
-    progress: 1,
-    stage: "queued",
+  const job = createJobRecord({
+    jobId,
+    jobDir,
+    fields,
     message: sourceManifest.sourceType === "luma" ? "Source Luma prete" : "Source TikTok prete",
     inputName,
     inputPath,
@@ -1768,8 +1822,29 @@ async function handleCreateSourceJob(req, res) {
     sourceUrl: body.sourceUrl || sourceManifest.sourceUrl || null,
     sourceId,
     accountName: body.accountName || sourceManifest.accountName || null,
-    accountSlug: body.accountSlug || sourceManifest.accountSlug || null,
-    ...getBatchMetadata(fields),
+    accountSlug: body.accountSlug || sourceManifest.accountSlug || null
+  });
+  await registerJob(job);
+  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
+  enqueueJob(job).catch(() => {});
+}
+
+// Champs communs d'une conversion ; chaque route ne précise que sa source.
+function createJobRecord({ jobId, jobDir, fields, message, batch = getBatchMetadata(fields), ...source }) {
+  const now = new Date().toISOString();
+  return {
+    id: jobId,
+    status: "queued",
+    ok: false,
+    progress: 1,
+    stage: "queued",
+    message,
+    inputName: null,
+    inputPath: null,
+    sourceType: "file",
+    sourceUrl: null,
+    ...source,
+    ...batch,
     jobDir,
     targetMiB: normalizeTargetMiB(fields.targetMiB),
     outputFormat: normalizeOutputFormat(fields.outputFormat),
@@ -1785,28 +1860,130 @@ async function handleCreateSourceJob(req, res) {
     error: null,
     tools: null,
     fields,
-    startedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    startedAt: now,
+    updatedAt: now,
     completedAt: null
   };
-  jobs.set(jobId, job);
+}
+
+async function registerJob(job) {
+  jobs.set(job.id, job);
   await writeJobManifest(job);
+}
 
-  sendJson(res, 202, { ok: true, job: toPublicJob(job) });
+// Une seule conversion à la fois : l'IA et l'encodage occupent déjà toute la
+// carte graphique et le processeur. Les suivantes, dossier surveillé compris,
+// attendent leur tour dans l'ordre d'arrivée.
+const jobRunner = { active: null, waiting: [] };
 
-  setImmediate(() => {
-    runJob(job).catch((error) => {
-      updateJob(job, {
-        status: "error",
-        progress: 100,
-        stage: "error",
-        message: "Conversion arretee",
-        error: error.message || "Erreur inconnue.",
-        completedAt: new Date().toISOString()
-      });
-      writeJobManifest(job);
+function refreshWaitingMessages() {
+  jobRunner.waiting.forEach((entry, index) => {
+    const ahead = index + (jobRunner.active ? 1 : 0);
+    updateJob(entry.job, {
+      message: ahead
+        ? `En attente : ${ahead} conversion${ahead > 1 ? "s" : ""} avant celle-ci`
+        : "Demarrage imminent"
     });
   });
+}
+
+function enqueueJob(job) {
+  job.abortController = new AbortController();
+  const done = new Promise((resolve, reject) => {
+    jobRunner.waiting.push({ job, resolve, reject });
+  });
+  refreshWaitingMessages();
+  pumpJobRunner();
+  return done;
+}
+
+function pumpJobRunner() {
+  if (jobRunner.active || !jobRunner.waiting.length) return;
+  const entry = jobRunner.waiting.shift();
+  jobRunner.active = entry.job;
+  refreshWaitingMessages();
+  executeJob(entry.job)
+    .then(entry.resolve, entry.reject)
+    .finally(() => {
+      jobRunner.active = null;
+      pumpJobRunner();
+    });
+}
+
+function markJobStopped(job, error) {
+  const completedAt = new Date().toISOString();
+  if (!error || error.cancelled) {
+    updateJob(job, {
+      status: "cancelled",
+      progress: 100,
+      stage: "cancelled",
+      message: "Conversion annulee",
+      error: null,
+      completedAt
+    });
+    return;
+  }
+  updateJob(job, {
+    status: "error",
+    progress: 100,
+    stage: "error",
+    message: "Conversion arretee",
+    error: error.message || "Erreur inconnue.",
+    completedAt
+  });
+}
+
+async function executeJob(job) {
+  const signal = job.abortController?.signal || null;
+  try {
+    await jobContext.runWithSignal(signal, () => runJob(job));
+  } catch (error) {
+    const stopped = signal?.aborted ? jobContext.cancelledError() : error;
+    markJobStopped(job, stopped);
+    if (stopped.cancelled) await removeJobIntermediates(job);
+    await writeJobManifest(job);
+    throw stopped;
+  }
+  return job;
+}
+
+// Une conversion annulée ne garde que sa source et sa fiche : essais GIF,
+// images de l'IA et de RIFE partent tout de suite.
+async function removeJobIntermediates(job) {
+  const jobDir = resolveJobDir(job.id);
+  if (!jobDir) return;
+  for (const name of ["output", "enhancement", "interpolation", "studio"]) {
+    await fs.rm(path.join(jobDir, name), { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Annule une conversion : retirée de l'attente, ou ses outils arrêtés.
+async function cancelJob(jobId) {
+  const job = jobs.get(jobId);
+  if (!job) return { status: 404, error: "Conversion introuvable." };
+  if (job.status !== "queued" && job.status !== "running") {
+    return { status: 409, error: "Cette conversion n'est plus en cours.", job };
+  }
+  const waitingIndex = jobRunner.waiting.findIndex((entry) => entry.job === job);
+  if (waitingIndex !== -1) {
+    const [entry] = jobRunner.waiting.splice(waitingIndex, 1);
+    const error = jobContext.cancelledError();
+    markJobStopped(job, error);
+    await writeJobManifest(job);
+    entry.reject(error);
+    refreshWaitingMessages();
+    return { status: 200, job };
+  }
+  job.abortController?.abort();
+  updateJob(job, { message: "Annulation en cours" });
+  return { status: 202, job };
+}
+
+async function handleCancelJob(_req, res, jobId) {
+  const result = await cancelJob(jobId);
+  sendJson(res, result.status, result.error
+    ? { ok: false, error: result.error, job: result.job ? toPublicJob(result.job) : null }
+    : { ok: true, job: toPublicJob(result.job) });
 }
 
 async function runJob(job) {
@@ -1846,6 +2023,7 @@ async function runJob(job) {
       applyProgress(job, event);
     }
   });
+  jobContext.throwIfCancelled();
 
   const afterConvert = lumaBridge.normalizeAfterConvert(fields.afterConvert);
   if (afterConvert !== "none") {
@@ -1891,14 +2069,16 @@ async function handleDownload(req, res, url) {
   }
 
   const jobId = parts[1];
-  const fileName = decodeURIComponent(parts[2]);
-  if (!/^[\w-]+$/.test(jobId) || !/^[\w.\-]+$/.test(fileName)) {
+  const fileName = safeDecode(parts[2]);
+  const jobDir = resolveJobDir(jobId);
+  if (!jobDir || fileName === null || !/^[\w.\-]+$/.test(fileName)) {
     sendText(res, 403, "Forbidden");
     return;
   }
 
-  const filePath = path.resolve(JOBS_DIR, jobId, "output", fileName);
-  if (!filePath.startsWith(path.resolve(JOBS_DIR))) {
+  const outputDir = path.join(jobDir, "output");
+  const filePath = path.resolve(outputDir, fileName);
+  if (!filePath.startsWith(`${outputDir}${path.sep}`)) {
     sendText(res, 403, "Forbidden");
     return;
   }
@@ -1922,6 +2102,26 @@ async function handleDownload(req, res, url) {
   }
 }
 
+// Première plage d'un en-tête Range, bornée au fichier. « bytes=-500 » désigne
+// les 500 derniers octets (plage suffixe), pas les 501 premiers.
+function parseRangeHeader(header, size) {
+  const match = String(header || "").match(/^bytes=(\d*)-(\d*)/);
+  if (!match || (!match[1] && !match[2]) || size <= 0) return null;
+  let start;
+  let end;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : size - 1;
+  }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) return null;
+  return { start, end: Math.min(end, size - 1) };
+}
+
 async function serveVideoFile(req, res, filePath) {
   try {
     const stat = await fs.stat(filePath);
@@ -1930,22 +2130,14 @@ async function serveVideoFile(req, res, filePath) {
     const range = req.headers.range;
 
     if (range) {
-      const match = range.match(/bytes=(\d*)-(\d*)/);
-      if (!match) {
+      const parsed = parseRangeHeader(range, stat.size);
+      if (!parsed) {
         res.writeHead(416, { "content-range": `bytes */${stat.size}` });
         res.end();
         return;
       }
 
-      const start = match[1] ? Number(match[1]) : 0;
-      const end = match[2] ? Number(match[2]) : stat.size - 1;
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
-        res.writeHead(416, { "content-range": `bytes */${stat.size}` });
-        res.end();
-        return;
-      }
-
-      const safeEnd = Math.min(end, stat.size - 1);
+      const { start, end: safeEnd } = parsed;
       res.writeHead(206, {
         "content-type": contentType,
         "accept-ranges": "bytes",
@@ -1975,9 +2167,9 @@ async function handleSourceVideo(req, res, url) {
   }
 
   const sourceId = parts[1];
-  const fileName = decodeURIComponent(parts[2]);
+  const fileName = safeDecode(parts[2]);
   const sourceDir = resolveSourceDir(sourceId);
-  if (!sourceDir || !/^[\w.\-]+$/.test(fileName)) {
+  if (!sourceDir || fileName === null || !/^[\w.\-]+$/.test(fileName)) {
     sendText(res, 403, "Forbidden");
     return;
   }
@@ -2244,60 +2436,26 @@ async function createLocalFileJob(filePath, rawFields = {}, meta = {}) {
   const inputPath = path.join(jobDir, inputName);
   await fs.copyFile(filePath, inputPath);
   const startedAt = new Date().toISOString();
-  const job = {
-    id: jobId,
-    status: "queued",
-    ok: false,
-    progress: 1,
-    stage: "queued",
+  const queueName = fields.queueName || path.parse(filePath).name;
+  const job = createJobRecord({
+    jobId,
+    jobDir,
+    fields: { ...fields, queueName },
     message: meta.message || "Fichier recu",
     inputName,
     inputPath,
     sourceType: "file",
-    sourceUrl: null,
     origin: meta.origin || null,
-    ...getBatchMetadata({
+    batch: getBatchMetadata({
       ...fields,
-      queueName: fields.queueName || path.parse(filePath).name,
+      queueName,
       batchName: meta.batchName || null,
       batchStartedAt: startedAt
-    }),
-    jobDir,
-    targetMiB: normalizeTargetMiB(fields.targetMiB),
-    outputFormat: normalizeOutputFormat(fields.outputFormat),
-    engine: fields.engine || "auto",
-    enhancement: fields.enhancement || "off",
-    currentAttempt: 0,
-    totalAttempts: 0,
-    durationSeconds: null,
-    attempts: [],
-    selected: null,
-    downloadUrl: null,
-    outputName: null,
-    error: null,
-    tools: null,
-    fields: { ...fields, queueName: fields.queueName || path.parse(filePath).name },
-    startedAt,
-    updatedAt: startedAt,
-    completedAt: null
-  };
-  jobs.set(jobId, job);
-  await writeJobManifest(job);
-  try {
-    await runJob(job);
-  } catch (error) {
-    updateJob(job, {
-      status: "error",
-      progress: 100,
-      stage: "error",
-      message: "Conversion arretee",
-      error: error.message || "Erreur inconnue.",
-      completedAt: new Date().toISOString()
-    });
-    await writeJobManifest(job);
-    throw error;
-  }
-  return job;
+    })
+  });
+  await registerJob(job);
+  // Attend son tour derrière les conversions de l'interface, puis la sienne.
+  return enqueueJob(job);
 }
 
 const folderWatcher = new FolderWatcher({
@@ -2428,6 +2586,18 @@ async function requestHandler(req, res) {
       return;
     }
 
+    const cancelJobMatch = url.pathname.match(/^\/api\/jobs\/([\w-]+)\/cancel$/);
+    if (req.method === "POST" && cancelJobMatch) {
+      await handleCancelJob(req, res, cancelJobMatch[1]);
+      return;
+    }
+
+    const revealJobMatch = url.pathname.match(/^\/api\/jobs\/([\w-]+)\/reveal$/);
+    if (req.method === "POST" && revealJobMatch) {
+      await handleRevealJob(req, res, revealJobMatch[1]);
+      return;
+    }
+
     const deleteJobMatch = url.pathname.match(/^\/api\/jobs\/([\w-]+)$/);
     if (req.method === "DELETE" && deleteJobMatch) {
       await handleDeleteJob(req, res, deleteJobMatch[1]);
@@ -2528,8 +2698,16 @@ if (require.main === module) {
 
 module.exports = {
   buildEncodeOptions,
+  cancelJob,
   cleanupSources,
   createLocalFileJob,
+  enqueueJob,
+  jobs,
+  parseRangeHeader,
+  readRequestBody,
+  reviveInterruptedManifest,
+  setRevealLauncher,
+  toSavedFields,
   folderWatcher,
   getFieldsFromJsonBody,
   lumaContext,
