@@ -392,3 +392,9 @@ Les sources ne sont plus supprimées automatiquement après six heures.
 Pour isoler des tests, définir `KGO_DATA_DIR` vers un dossier dédié avant de
 lancer le serveur. Cette variable déplace jobs, sources et boîte Kuro, sans
 changer le répertoire du code ni les réglages outils.
+
+Un outil (FFmpeg, gifski, IA, RIFE) qui n'écrit plus rien pendant 20 minutes
+est arrêté, avec tout ce qu'il a lancé, pour libérer la file ; yt-dlp l'est
+après 3 minutes. `KGO_TOOL_IDLE_TIMEOUT_MS` change le premier délai (0 : jamais).
+Fermer KGO (Ctrl+C) arrête la conversion en cours : elle apparaît « Interrompue »
+au lancement suivant, qui supprime aussi les fichiers temporaires orphelins.

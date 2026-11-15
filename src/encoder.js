@@ -40,13 +40,56 @@ function execFileText(command, args, options = {}) {
   });
 }
 
+// Un outil qui n'écrit plus rien (ni progression ni message) pendant ce délai
+// est tenu pour bloqué et arrêté : la file ne traite qu'une conversion à la fois,
+// un outil figé l'arrêterait pour de bon. KGO_TOOL_IDLE_TIMEOUT_MS le change
+// (0 : jamais).
+const DEFAULT_TOOL_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+
+function getToolIdleTimeoutMs() {
+  const raw = process.env.KGO_TOOL_IDLE_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_TOOL_IDLE_TIMEOUT_MS;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_TOOL_IDLE_TIMEOUT_MS;
+}
+
+function formatIdleDelay(ms) {
+  return ms >= 60000 ? `${Math.round(ms / 60000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
+}
+
+function idleTimeoutError(command, idleTimeoutMs) {
+  const error = new Error(`${path.basename(command)} ne répond plus depuis ${formatIdleDelay(idleTimeoutMs)} : outil arrêté.`);
+  error.timedOut = true;
+  return error;
+}
+
+// Minuterie relancée à chaque sortie de l'outil ; onIdle part si rien ne vient.
+function createIdleWatch(idleTimeoutMs, onIdle) {
+  if (!idleTimeoutMs) return { touch() {}, stop() {} };
+  let timer = null;
+  const touch = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(onIdle, idleTimeoutMs);
+    // Le processus de l'outil tient déjà Node en vie : la minuterie seule ne le doit pas.
+    timer.unref?.();
+  };
+  touch();
+  return {
+    touch,
+    stop() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    }
+  };
+}
+
 function runTool(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     if (jobContext.isCancelled()) {
       reject(jobContext.cancelledError());
       return;
     }
-    const { timeoutMs, onStdout, onStderr, ...spawnOptions } = options;
+    const { timeoutMs, idleTimeoutMs = getToolIdleTimeoutMs(), onStdout, onStderr, ...spawnOptions } = options;
     const child = spawn(command, args, {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -60,28 +103,36 @@ function runTool(command, args, options = {}) {
     // Annulation de la conversion : l'outil est arrêté et l'erreur l'indique.
     const stopWatchingAbort = jobContext.killOnAbort([child], (error) => finish(reject, error));
 
+    const idle = createIdleWatch(idleTimeoutMs, () => {
+      jobContext.killProcessTree(child);
+      finish(reject, idleTimeoutError(command, idleTimeoutMs));
+    });
+
     function finish(callback, value) {
       if (settled) return;
       settled = true;
       if (timeout) clearTimeout(timeout);
+      idle.stop();
       stopWatchingAbort();
       callback(value);
     }
 
     if (timeoutMs) {
       timeout = setTimeout(() => {
-        child.kill();
+        jobContext.killProcessTree(child);
         finish(reject, new Error(`${path.basename(command)} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
     }
 
     child.stdout.on("data", (chunk) => {
+      idle.touch();
       stdout += chunk.toString();
       if (stdout.length > 20000) stdout = stdout.slice(-20000);
       if (typeof onStdout === "function") onStdout(chunk.toString());
     });
 
     child.stderr.on("data", (chunk) => {
+      idle.touch();
       stderr += chunk.toString();
       if (stderr.length > 30000) stderr = stderr.slice(-30000);
       if (typeof onStderr === "function") onStderr(chunk.toString());
@@ -95,6 +146,7 @@ function runTool(command, args, options = {}) {
       }
 
       const error = new Error(`${path.basename(command)} exited with code ${code}`);
+      error.exitCode = code;
       error.stdout = stdout;
       error.stderr = stderr;
       finish(reject, error);
@@ -760,8 +812,15 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     });
 
     let stderr = "";
+    const idleTimeoutMs = getToolIdleTimeoutMs();
+    const idle = createIdleWatch(idleTimeoutMs, () => {
+      jobContext.killProcessTree(ffmpeg);
+      jobContext.killProcessTree(gifski);
+      reject(idleTimeoutError("ffmpeg -> gifski", idleTimeoutMs));
+    });
 
     function collect(chunk) {
+      idle.touch();
       stderr += chunk.toString();
       if (stderr.length > 30000) stderr = stderr.slice(-30000);
     }
@@ -769,6 +828,7 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     // stdout porte les images : -progress passe par stderr, hors des erreurs gardees.
     const parseTime = progressTimeParser(onTime);
     ffmpeg.stderr.on("data", (chunk) => {
+      idle.touch();
       const text = chunk.toString();
       parseTime(text);
       const errors = text.split(/\r?\n/).filter((line) => line && !/^\w+=/.test(line));
@@ -783,8 +843,17 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     ffmpeg.stdout.on("error", (error) => collect(`ffmpeg stdout: ${error.code || error.message}\n`));
     ffmpeg.stdout.pipe(gifski.stdin);
 
-    ffmpeg.on("error", reject);
-    gifski.on("error", reject);
+    // Outil introuvable ou impossible à lancer : la minuterie d'inactivité doit
+    // tomber aussi, sinon elle garde le processus vivant et tire plus tard.
+    const failToStart = (error) => {
+      idle.stop();
+      stopWatchingAbort();
+      jobContext.killProcessTree(ffmpeg);
+      jobContext.killProcessTree(gifski);
+      reject(error);
+    };
+    ffmpeg.on("error", failToStart);
+    gifski.on("error", failToStart);
 
     // Un processus tué se ferme avec le code null : la fin se suit par drapeaux.
     const closed = { ffmpeg: false, gifski: false };
@@ -793,6 +862,7 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
 
     function maybeDone() {
       if (!closed.ffmpeg || !closed.gifski) return;
+      idle.stop();
       stopWatchingAbort();
       if (jobContext.isCancelled()) {
         reject(jobContext.cancelledError());

@@ -25,6 +25,8 @@ const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
 const APP_VERSION = "2026-11-12-kgo-1.2.0";
 const CHROME_FALLBACK_TIMEOUT_MS = 45 * 1000;
+// yt-dlp affiche sa progression en continu : trois minutes sans rien, il est bloqué.
+const YTDLP_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 const TIKTOK_SEARCH_TIMEOUT_MS = 55 * 1000;
 const CHROME_FALLBACK_MAX_HTML_BYTES = 24 * 1024 * 1024;
 const WATCH_FILE = path.join(DATA_DIR, "watch.json");
@@ -1154,16 +1156,18 @@ function runChromeHeadless(chromePath, args, timeoutMs = CHROME_FALLBACK_TIMEOUT
     let totalBytes = 0;
     let errorOutput = "";
     let timedOut = false;
+    // Chrome lance ses propres processus : l'arrêt doit les emporter aussi.
+    const stopWatchingAbort = jobContext.killOnAbort([child]);
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      jobContext.killProcessTree(child);
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
       totalBytes += chunk.length;
       if (totalBytes > CHROME_FALLBACK_MAX_HTML_BYTES) {
-        child.kill();
+        jobContext.killProcessTree(child);
         return;
       }
       chunks.push(chunk);
@@ -1173,10 +1177,16 @@ function runChromeHeadless(chromePath, args, timeoutMs = CHROME_FALLBACK_TIMEOUT
     });
     child.on("error", (error) => {
       clearTimeout(timer);
+      stopWatchingAbort();
       reject(error);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      stopWatchingAbort();
+      if (jobContext.isCancelled()) {
+        reject(jobContext.cancelledError());
+        return;
+      }
       if (timedOut) {
         reject(new Error("Le secours Chrome a depasse 45 secondes."));
         return;
@@ -1484,52 +1494,39 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
 
   let chromeDownload = null;
   try {
-    await new Promise((resolve, reject) => {
-      const child = spawn(tools.ytdlpPath, args, {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
+    let combinedOutput = "";
 
-      let combinedOutput = "";
+    function collect(text) {
+      combinedOutput += text;
+      if (combinedOutput.length > 40000) combinedOutput = combinedOutput.slice(-40000);
 
-      function collect(chunk) {
-        const text = chunk.toString();
-        combinedOutput += text;
-        if (combinedOutput.length > 40000) combinedOutput = combinedOutput.slice(-40000);
-
-        const percent = parseYtdlpProgress(text);
-        if (percent !== null) {
-          onProgress({
-            stage: "download",
-            progress: 3 + percent * 0.15,
-            message: `Telechargement TikTok - ${Math.round(percent)}%`
-          });
-        } else if (/Extracting URL|Downloading webpage|Downloading video/i.test(text)) {
-          onProgress({
-            stage: "download",
-            progress: 6,
-            message: "Preparation du MP4 TikTok"
-          });
-        }
+      const percent = parseYtdlpProgress(text);
+      if (percent !== null) {
+        onProgress({
+          stage: "download",
+          progress: 3 + percent * 0.15,
+          message: `Telechargement TikTok - ${Math.round(percent)}%`
+        });
+      } else if (/Extracting URL|Downloading webpage|Downloading video/i.test(text)) {
+        onProgress({
+          stage: "download",
+          progress: 6,
+          message: "Preparation du MP4 TikTok"
+        });
       }
+    }
 
-      const stopWatchingAbort = jobContext.killOnAbort([child], reject);
-      child.stdout.on("data", collect);
-      child.stderr.on("data", collect);
-      child.on("error", reject);
-      child.on("close", (code) => {
-        stopWatchingAbort();
-        if (jobContext.isCancelled()) {
-          reject(jobContext.cancelledError());
-          return;
-        }
-        if (code === 0) {
-          resolve();
-          return;
-        }
-        reject(new Error(compactToolError(combinedOutput) || `yt-dlp a quitte avec le code ${code}.`));
+    try {
+      await runTool(tools.ytdlpPath, args, {
+        idleTimeoutMs: YTDLP_IDLE_TIMEOUT_MS,
+        onStdout: collect,
+        onStderr: collect
       });
-    });
+    } catch (error) {
+      if (jobContext.isCancelled()) throw jobContext.cancelledError();
+      if (error.cancelled || error.timedOut || error.exitCode === undefined) throw error;
+      throw new Error(compactToolError(combinedOutput) || `yt-dlp a quitte avec le code ${error.exitCode}.`);
+    }
   } catch (error) {
     if (error.cancelled) throw error;
     if (!isTikTokBrowserFallbackError(error)) throw await withYtdlpHint(error, tools.ytdlpPath);
@@ -1610,39 +1607,6 @@ async function handleCreateTikTokSource(req, res) {
     await fs.rm(sourceDir, { recursive: true, force: true });
     throw error;
   }
-}
-
-async function handleConvert(req, res) {
-  const { fields, upload } = await readMultipartUpload(req);
-
-  if (!upload || upload.content.length === 0) {
-    sendJson(res, 400, { ok: false, error: "Aucun MP4 recu." });
-    return;
-  }
-
-  const jobId = crypto.randomUUID();
-  const jobDir = path.join(JOBS_DIR, jobId);
-  await fs.mkdir(jobDir, { recursive: true });
-
-  const inputName = sanitizeFileName(upload.filename);
-  const inputPath = path.join(jobDir, inputName);
-  await fs.writeFile(inputPath, upload.content);
-
-  const result = await optimizeGif(inputPath, jobDir, {
-    ...buildEncodeOptions(fields),
-    outputBaseName: buildOutputBaseName(inputName, fields)
-  });
-
-  sendJson(res, 200, {
-    ok: result.ok,
-    message: resultMessage(result),
-    downloadUrl: `/downloads/${jobId}/${encodeURIComponent(result.outputName)}`,
-    outputName: result.outputName,
-    selected: result.selected,
-    durationSeconds: result.durationSeconds,
-    attempts: result.attempts,
-    tools: result.tools
-  });
 }
 
 async function readMultipartUpload(req) {
@@ -1898,14 +1862,17 @@ function enqueueJob(job) {
 }
 
 function pumpJobRunner() {
-  if (jobRunner.active || !jobRunner.waiting.length) return;
+  // KGO s'arrête : rien de neuf ne démarre, les fiches en attente seront lues
+  // « Interrompue » au prochain lancement.
+  if (shuttingDown || jobRunner.active || !jobRunner.waiting.length) return;
   const entry = jobRunner.waiting.shift();
   jobRunner.active = entry.job;
   refreshWaitingMessages();
-  executeJob(entry.job)
+  jobRunner.activeDone = executeJob(entry.job)
     .then(entry.resolve, entry.reject)
     .finally(() => {
       jobRunner.active = null;
+      jobRunner.activeDone = null;
       pumpJobRunner();
     });
 }
@@ -1938,6 +1905,9 @@ async function executeJob(job) {
   try {
     await jobContext.runWithSignal(signal, () => runJob(job));
   } catch (error) {
+    // Arrêt de KGO : la fiche reste « en cours » sur le disque et sera lue
+    // « Interrompue » au prochain démarrage, comme après une coupure.
+    if (shuttingDown) throw error;
     const stopped = signal?.aborted ? jobContext.cancelledError() : error;
     markJobStopped(job, stopped);
     if (stopped.cancelled) await removeJobIntermediates(job);
@@ -2304,7 +2274,8 @@ async function handleCreateInboxSource(_req, res, inboxId) {
       if (!tools.ffmpeg) throw new Error("FFmpeg est introuvable : impossible de preparer cette source.");
       videoPath = path.join(sourceDir, `${baseName}.mp4`);
       await runTool(tools.ffmpegPath, [
-        "-hide_banner", "-loglevel", "error", "-y", "-i", entry.path,
+        // -progress : sortie régulière, que le délai d'inactivité de runTool surveille.
+        "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", entry.path,
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "medium", "-crf", "10",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", videoPath
       ]);
@@ -2648,10 +2619,6 @@ async function requestHandler(req, res) {
       return;
     }
 
-    if (req.method === "POST" && url.pathname === "/api/convert") {
-      await handleConvert(req, res);
-      return;
-    }
 
     if (req.method === "GET" && url.pathname.startsWith("/downloads/")) {
       await handleDownload(req, res, url);
@@ -2677,9 +2644,92 @@ async function requestHandler(req, res) {
   }
 }
 
+// Fichiers temporaires d'écriture atomique (job.json, inbox.json, watch.json)
+// laissés par un KGO coupé en pleine écriture : <nom>.json.<pid>[.<uuid>].tmp.
+const STALE_TEMP_PATTERN = /\.json\.(\d+)(?:\.[0-9a-f-]{36})?\.tmp$/i;
+
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+async function removeStaleTempFiles() {
+  const dirs = new Set([DATA_DIR, path.dirname(INBOX_FILE), path.dirname(WATCH_FILE)]);
+  try {
+    for (const entry of await fs.readdir(JOBS_DIR, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.add(path.join(JOBS_DIR, entry.name));
+    }
+  } catch {
+    // Pas encore de conversions.
+  }
+  let removed = 0;
+  for (const dir of dirs) {
+    let names;
+    try {
+      names = await fs.readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const match = STALE_TEMP_PATTERN.exec(name);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      // Un autre KGO encore ouvert peut être en train d'écrire ce fichier.
+      if (pid === process.pid || isProcessAlive(pid)) continue;
+      await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+// Arrêt de KGO (Ctrl+C, fenêtre fermée, erreur fatale) : les outils de la
+// conversion en cours sont arrêtés avec tout ce qu'ils ont lancé, au lieu de
+// continuer sans personne pour les attendre.
+let shuttingDown = false;
+const SHUTDOWN_GRACE_MS = 4000;
+
+async function stopForShutdown() {
+  shuttingDown = true;
+  const active = jobRunner.active;
+  if (!active) return;
+  active.abortController?.abort();
+  await Promise.race([
+    (jobRunner.activeDone || Promise.resolve()).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS).unref())
+  ]);
+}
+
+function installShutdownHandlers() {
+  let exiting = false;
+  const exit = (code) => {
+    if (exiting) return;
+    exiting = true;
+    stopForShutdown().finally(() => process.exit(code));
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) {
+    process.on(signal, () => exit(0));
+  }
+  process.on("uncaughtException", (error) => {
+    console.error("Erreur fatale :", error);
+    exit(1);
+  });
+  // Une promesse rejetée oubliée ne doit pas couper le serveur : elle est notée.
+  process.on("unhandledRejection", (reason) => {
+    console.error("Promesse rejetée non gérée :", reason);
+  });
+}
+
 async function main() {
   await fs.mkdir(JOBS_DIR, { recursive: true });
   await fs.mkdir(SOURCES_DIR, { recursive: true });
+  installShutdownHandlers();
+  const removedTemps = await removeStaleTempFiles();
+  if (removedTemps) console.log(`Fichiers temporaires orphelins supprimés : ${removedTemps}`);
   await folderWatcher.load();
   setInterval(() => retryPendingLumaSends().catch(() => {}), LUMA_RETRY_INTERVAL_MS).unref();
   retryPendingLumaSends().catch(() => {});
@@ -2705,7 +2755,9 @@ module.exports = {
   jobs,
   parseRangeHeader,
   readRequestBody,
+  removeStaleTempFiles,
   reviveInterruptedManifest,
+  stopForShutdown,
   setRevealLauncher,
   toSavedFields,
   folderWatcher,

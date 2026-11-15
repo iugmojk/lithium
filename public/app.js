@@ -3424,15 +3424,59 @@ function requestQueueStop() {
   updateButtonState();
 }
 
-async function waitForJob(jobId, item) {
-  while (true) {
-    const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
-    const payload = await readJsonResponse(response, "Suivi de conversion indisponible.");
-    if (!response.ok || !payload.job) {
-      throw new Error(payload.error || "Suivi de conversion indisponible.");
-    }
+// Une coupure passagère (serveur occupé, réseau local, redémarrage) ne doit pas
+// faire échouer l'entrée : la conversion continue côté serveur. Le suivi
+// réessaie avec un délai croissant et n'abandonne qu'après ce délai sans réponse.
+const JOB_POLL_MS = 900;
+const JOB_POLL_GIVE_UP_MS = 2 * 60 * 1000;
 
-    const job = payload.job;
+async function fetchJobStatus(jobId) {
+  let response;
+  try {
+    response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+  } catch (error) {
+    error.transient = true;
+    throw error;
+  }
+  let payload;
+  try {
+    payload = await readJsonResponse(response, "Suivi de conversion indisponible.");
+  } catch (error) {
+    // Corps coupé ou illisible : passager, sauf la réponse d'un serveur ancien (405).
+    error.transient = response.status !== 404 && response.status !== 405;
+    throw error;
+  }
+  if (response.status === 404) {
+    throw new Error(payload.error || "Conversion introuvable (404).");
+  }
+  if (!response.ok || !payload.job) {
+    const error = new Error(payload.error || "Suivi de conversion indisponible.");
+    error.transient = response.status >= 500;
+    throw error;
+  }
+  return payload.job;
+}
+
+async function waitForJob(jobId, item) {
+  let failingSince = 0;
+  let failures = 0;
+  while (true) {
+    let job;
+    try {
+      job = await fetchJobStatus(jobId);
+    } catch (error) {
+      if (!error.transient) throw error;
+      failures += 1;
+      failingSince = failingSince || Date.now();
+      if (Date.now() - failingSince >= JOB_POLL_GIVE_UP_MS) {
+        throw new Error("Suivi perdu : le serveur ne répond plus. La conversion a pu continuer, voir l'historique.");
+      }
+      updateQueueItem(item, { detail: "Serveur injoignable, nouvel essai…" });
+      await delay(Math.min(JOB_POLL_MS * 2 ** Math.min(failures, 3), 8000));
+      continue;
+    }
+    failingSince = 0;
+    failures = 0;
     renderJob(job);
 
     if (job.status === "complete") return job;
@@ -3445,7 +3489,7 @@ async function waitForJob(jobId, item) {
       detail: attemptCount ? `${attemptCount} essai${attemptCount > 1 ? "s" : ""}` : job.message,
       progress: job.progress || 0
     });
-    await delay(900);
+    await delay(JOB_POLL_MS);
   }
 }
 
