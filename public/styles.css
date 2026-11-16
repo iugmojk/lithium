@@ -35,41 +35,7 @@
   --shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #15181d;
-  --bg-top: #22262d;
-  --bg-bottom: #101216;
-  --panel: #1f242b;
-  --panel-soft: #272d35;
-  --field: #171c22;
-  --chip: #2d3540;
-  --chip-strong: #394351;
-  --ink: #f1f5f4;
-  --muted: #a8b4b8;
-  --line: #3a4650;
-  --line-strong: #566572;
-  --accent: #41c7bd;
-  --accent-strong: #8eece5;
-  --accent-soft: rgba(65, 199, 189, 0.18);
-  --amber: #f2a365;
-  --amber-soft: rgba(242, 163, 101, 0.2);
-  --amber-ink: #ffd2ad;
-  --red: #ff8b7f;
-  --red-soft: rgba(255, 139, 127, 0.18);
-  --green: #74e3c5;
-  --green-soft: rgba(116, 227, 197, 0.17);
-  --drop-a: rgba(65, 199, 189, 0.13);
-  --drop-b: rgba(242, 163, 101, 0.1);
-  --drop-a-hover: rgba(65, 199, 189, 0.2);
-  --drop-b-hover: rgba(242, 163, 101, 0.15);
-  --screen-outer: #0a0c0f;
-  --screen-inner: #161b20;
-  --screen-face: #050607;
-  --screen-text: #9af5ed;
-  --button-ink: #061313;
-  --shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
-}
+/* Theme sombre : valeurs par defaut de :root ci-dessus (data-theme="dark" les reprend). */
 
 :root[data-theme="anime"] {
   color-scheme: dark;
