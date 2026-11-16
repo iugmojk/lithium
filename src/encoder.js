@@ -635,52 +635,107 @@ async function encodeWithFfmpeg(ffmpegPath, inputPath, attemptPath, palettePath,
   ], attemptPath, { onStdout: progressTimeParser(onTime) });
 }
 
+// Lance FFmpeg (images sur stdout) et gifski (images sur stdin), sans les relier.
+function spawnFfmpegGifskiPair(tools, ffmpegArgs, gifskiArgs) {
+  const ffmpeg = spawn(tools.ffmpegPath, ffmpegArgs, {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  const gifski = spawn(tools.gifskiPath, gifskiArgs, {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  return { ffmpeg, gifski };
+}
+
+// Journal d'erreurs des deux outils (30 000 caractères au plus) ; chaque sortie
+// relance la minuterie d'inactivité.
+function createPipelineLog(idle) {
+  let stderr = "";
+  return {
+    collect(chunk) {
+      idle.touch();
+      stderr += chunk.toString();
+      if (stderr.length > 30000) stderr = stderr.slice(-30000);
+    },
+    text() {
+      return stderr;
+    }
+  };
+}
+
+// Suit les sorties des deux outils et relie stdout de FFmpeg à stdin de gifski.
+function connectFfmpegToGifski(ffmpeg, gifski, idle, log, onTime) {
+  const collect = log.collect;
+
+  // stdout porte les images : -progress passe par stderr, hors des erreurs gardees.
+  const parseTime = progressTimeParser(onTime);
+  ffmpeg.stderr.on("data", (chunk) => {
+    idle.touch();
+    const text = chunk.toString();
+    parseTime(text);
+    const errors = text.split(/\r?\n/).filter((line) => line && !/^\w+=/.test(line));
+    if (errors.length) collect(errors.join("\n") + "\n");
+  });
+  gifski.stderr.on("data", collect);
+  gifski.stdout.on("data", () => {});
+
+  // gifski arrêté (annulation, plantage) pendant que FFmpeg écrit encore : sans
+  // ces écoutes, l'EPIPE du tube non géré faisait tomber tout le serveur.
+  gifski.stdin.on("error", (error) => collect(`gifski stdin: ${error.code || error.message}\n`));
+  ffmpeg.stdout.on("error", (error) => collect(`ffmpeg stdout: ${error.code || error.message}\n`));
+  ffmpeg.stdout.pipe(gifski.stdin);
+}
+
+// Appelle onBothClosed(codes) quand les deux processus sont fermés.
+function watchPipelineClose(ffmpeg, gifski, onBothClosed) {
+  // Un processus tué se ferme avec le code null : la fin se suit par drapeaux.
+  const closed = { ffmpeg: false, gifski: false };
+  const codes = { ffmpeg: null, gifski: null };
+
+  function maybeDone() {
+    if (!closed.ffmpeg || !closed.gifski) return;
+    onBothClosed(codes);
+  }
+
+  ffmpeg.on("close", (code) => {
+    closed.ffmpeg = true;
+    codes.ffmpeg = code;
+    maybeDone();
+  });
+  gifski.on("close", (code) => {
+    closed.gifski = true;
+    codes.gifski = code;
+    // Plus personne ne lit les images : FFmpeg resterait bloqué sur son écriture.
+    if (!closed.ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) {
+      ffmpeg.stdout.unpipe(gifski.stdin);
+      ffmpeg.stdout.resume();
+      try {
+        ffmpeg.kill();
+      } catch {
+        // Déjà terminé.
+      }
+    }
+    maybeDone();
+  });
+}
+
 function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
   return new Promise((resolve, reject) => {
     if (jobContext.isCancelled()) {
       reject(jobContext.cancelledError());
       return;
     }
-    const ffmpeg = spawn(tools.ffmpegPath, ffmpegArgs, {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    const gifski = spawn(tools.gifskiPath, gifskiArgs, {
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
+    const { ffmpeg, gifski } = spawnFfmpegGifskiPair(tools, ffmpegArgs, gifskiArgs);
 
-    let stderr = "";
     const idleTimeoutMs = getToolIdleTimeoutMs();
     const idle = createIdleWatch(idleTimeoutMs, () => {
       jobContext.killProcessTree(ffmpeg);
       jobContext.killProcessTree(gifski);
       reject(idleTimeoutError("ffmpeg -> gifski", idleTimeoutMs));
     });
-
-    function collect(chunk) {
-      idle.touch();
-      stderr += chunk.toString();
-      if (stderr.length > 30000) stderr = stderr.slice(-30000);
-    }
-
-    // stdout porte les images : -progress passe par stderr, hors des erreurs gardees.
-    const parseTime = progressTimeParser(onTime);
-    ffmpeg.stderr.on("data", (chunk) => {
-      idle.touch();
-      const text = chunk.toString();
-      parseTime(text);
-      const errors = text.split(/\r?\n/).filter((line) => line && !/^\w+=/.test(line));
-      if (errors.length) collect(errors.join("\n") + "\n");
-    });
-    gifski.stderr.on("data", collect);
-    gifski.stdout.on("data", () => {});
-
-    // gifski arrêté (annulation, plantage) pendant que FFmpeg écrit encore : sans
-    // ces écoutes, l'EPIPE du tube non géré faisait tomber tout le serveur.
-    gifski.stdin.on("error", (error) => collect(`gifski stdin: ${error.code || error.message}\n`));
-    ffmpeg.stdout.on("error", (error) => collect(`ffmpeg stdout: ${error.code || error.message}\n`));
-    ffmpeg.stdout.pipe(gifski.stdin);
+    const log = createPipelineLog(idle);
+    connectFfmpegToGifski(ffmpeg, gifski, idle, log, onTime);
 
     // Outil introuvable ou impossible à lancer : la minuterie d'inactivité doit
     // tomber aussi, sinon elle garde le processus vivant et tire plus tard.
@@ -694,13 +749,9 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
     ffmpeg.on("error", failToStart);
     gifski.on("error", failToStart);
 
-    // Un processus tué se ferme avec le code null : la fin se suit par drapeaux.
-    const closed = { ffmpeg: false, gifski: false };
-    const codes = { ffmpeg: null, gifski: null };
     const stopWatchingAbort = jobContext.killOnAbort([ffmpeg, gifski], reject);
 
-    function maybeDone() {
-      if (!closed.ffmpeg || !closed.gifski) return;
+    watchPipelineClose(ffmpeg, gifski, (codes) => {
       idle.stop();
       stopWatchingAbort();
       if (jobContext.isCancelled()) {
@@ -708,33 +759,12 @@ function runFfmpegToGifski(tools, ffmpegArgs, gifskiArgs, onTime) {
         return;
       }
       if (codes.ffmpeg === 0 && codes.gifski === 0) {
-        resolve({ stderr });
+        resolve({ stderr: log.text() });
         return;
       }
       const error = new Error(`Pipeline ffmpeg -> gifski failed`);
-      error.stderr = stderr;
+      error.stderr = log.text();
       reject(error);
-    }
-
-    ffmpeg.on("close", (code) => {
-      closed.ffmpeg = true;
-      codes.ffmpeg = code;
-      maybeDone();
-    });
-    gifski.on("close", (code) => {
-      closed.gifski = true;
-      codes.gifski = code;
-      // Plus personne ne lit les images : FFmpeg resterait bloqué sur son écriture.
-      if (!closed.ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) {
-        ffmpeg.stdout.unpipe(gifski.stdin);
-        ffmpeg.stdout.resume();
-        try {
-          ffmpeg.kill();
-        } catch {
-          // Déjà terminé.
-        }
-      }
-      maybeDone();
     });
   });
 }
