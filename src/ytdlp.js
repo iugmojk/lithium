@@ -31,15 +31,15 @@ async function getYtdlpVersion(executable, run = runTool) {
 
 function explainUpdateError(message) {
   if (/pip|PyPi/i.test(message)) {
-    return "yt-dlp a ete installe avec pip : mets-le a jour avec « pip install -U yt-dlp ».";
+    return "yt-dlp a été installé avec pip : mets-le à jour avec « pip install -U yt-dlp ».";
   }
   if (/Unable to write|Permission denied|administrator|Access is denied/i.test(message)) {
-    return "Windows refuse de remplacer yt-dlp.exe dans ce dossier : place-le dans un dossier a toi (Documents, par exemple).";
+    return "Windows refuse de remplacer yt-dlp.exe dans ce dossier : place-le dans un dossier à toi (Documents, par exemple).";
   }
   if (/Unable to obtain version info|urlopen|getaddrinfo|timed out|Connection/i.test(message)) {
-    return "GitHub est injoignable pour verifier la derniere version de yt-dlp.";
+    return "GitHub est injoignable pour vérifier la dernière version de yt-dlp.";
   }
-  return `Mise a jour de yt-dlp impossible : ${message}`;
+  return `Mise à jour de yt-dlp impossible : ${message}`;
 }
 
 // Le texte prime sur le code de sortie : selon les versions, une mise à jour réussie
@@ -75,7 +75,7 @@ async function updateYtdlp(executable, run = runTool) {
 
 function staleHint(info) {
   return info?.stale
-    ? ` yt-dlp date de ${info.ageDays} jours : mets-le a jour dans Configuration moteur, puis reessaie.`
+    ? ` yt-dlp date de ${info.ageDays} jours : mets-le à jour dans Configuration moteur, puis réessaie.`
     : "";
 }
 

@@ -51,7 +51,7 @@ function getBoundary(contentType) {
 // erreur 413 est levée ; le fichier partiel est alors supprimé.
 async function receiveMultipart(req, { tempDir, maxBytes }) {
   const boundary = getBoundary(req.headers["content-type"]);
-  if (!boundary) throw httpError(400, "Requete invalide.");
+  if (!boundary) throw httpError(400, "Requête invalide.");
   // Le flux est lu comme s'il commençait par CRLF : chaque délimiteur, le
   // premier compris, s'écrit alors « CRLF--boundary ».
   const delimiter = Buffer.from(`\r\n--${boundary}`);
@@ -140,7 +140,7 @@ async function receiveMultipart(req, { tempDir, maxBytes }) {
         // Espaces de bourrage tolérés avant le CRLF.
         const lineEnd = buffer.indexOf(CRLF);
         if (lineEnd === -1) {
-          if (buffer.length > 256) throw httpError(400, "Requete invalide.");
+          if (buffer.length > 256) throw httpError(400, "Requête invalide.");
           return;
         }
         buffer = buffer.subarray(lineEnd + 2);
@@ -148,7 +148,7 @@ async function receiveMultipart(req, { tempDir, maxBytes }) {
       } else if (state === "headers") {
         const index = buffer.indexOf(HEADER_END);
         if (index === -1) {
-          if (buffer.length > MAX_HEADER_BYTES) throw httpError(400, "En-tetes de formulaire trop longs.");
+          if (buffer.length > MAX_HEADER_BYTES) throw httpError(400, "En-têtes de formulaire trop longs.");
           return;
         }
         await openPart(parsePartHeaders(buffer.subarray(0, index).toString("utf8")));

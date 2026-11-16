@@ -33,7 +33,7 @@ test('the output of yt-dlp -U is read from its text, not only its exit code', ()
   assert.deepEqual(ytdlp.interpretUpdateOutput('yt-dlp is up to date (nightly@2026.10.28.010101)', true),
     { ok: true, status: 'current' });
   assert.match(ytdlp.interpretUpdateOutput('ERROR: You installed yt-dlp with pip or using the wheel from PyPi; Use that to update', false).error, /pip install -U/);
-  assert.match(ytdlp.interpretUpdateOutput('ERROR: Unable to write to C:\\Program Files\\yt-dlp.exe; Try running as administrator', false).error, /dossier a toi/);
+  assert.match(ytdlp.interpretUpdateOutput('ERROR: Unable to write to C:\\Program Files\\yt-dlp.exe; Try running as administrator', false).error, /dossier à toi/);
   assert.match(ytdlp.interpretUpdateOutput('ERROR: Unable to obtain version info (<urlopen error>)', false).error, /GitHub est injoignable/);
   assert.equal(ytdlp.interpretUpdateOutput('something odd', false).ok, false);
 });

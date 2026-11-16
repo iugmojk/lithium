@@ -2146,7 +2146,6 @@ legend,
 .history-group-head:hover,
 .history-group-head:focus-visible {
   background: var(--accent-soft);
-  outline: none;
 }
 
 .history-group-text {
@@ -2411,7 +2410,7 @@ legend,
   color: var(--text, #edf4f6);
   font: inherit;
 }
-#aiModel:focus-visible { outline: 2px solid #6eddd4; outline-offset: 2px; }
+#aiModel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ------------------------------------------------------------ KGO 1.0 */
 
@@ -3128,5 +3127,54 @@ legend,
 }
 
 #ytdlpVersionText.error {
+  color: var(--red);
+}
+
+/* Accessibilité : un contour de focus visible au clavier sur tout élément
+   interactif, quel que soit le style du composant. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Réglage du système « réduire les animations » : transitions et animations
+   quasi instantanées. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Boîte de confirmation (suppressions). */
+.confirm-dialog {
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.confirm-dialog p {
+  margin: 0 0 18px;
+  line-height: 1.45;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.confirm-dialog-ok {
   color: var(--red);
 }

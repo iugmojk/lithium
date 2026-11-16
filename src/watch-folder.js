@@ -34,7 +34,7 @@ class FolderWatcher {
     try {
       // Un watch.json abîmé est mis de côté (watch.json.corrupt-<date>).
       const raw = await readJsonPreservingCorrupt(this.statePath);
-      if (!raw || typeof raw !== "object") throw new Error("Aucun etat");
+      if (!raw || typeof raw !== "object") throw new Error("Aucun état");
       this.state = {
         enabled: raw.enabled === true,
         folder: typeof raw.folder === "string" ? raw.folder : "",

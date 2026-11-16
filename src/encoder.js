@@ -303,7 +303,7 @@ async function validateToolPath(name, executable) {
     return {
       ok: false,
       path: cleaned,
-      error: "Cette version de gifski ouvre une fenetre. Il faut l'executable CLI."
+      error: "Cette version de gifski ouvre une fenêtre. Il faut l'exécutable CLI."
     };
   }
 
@@ -313,10 +313,10 @@ async function validateToolPath(name, executable) {
       ok: false,
       path: cleaned,
       error: name === "yt-dlp"
-        ? "Executable yt-dlp non valide ou inaccessible."
+        ? "Exécutable yt-dlp non valide ou inaccessible."
         : name === "realesrgan-ncnn-vulkan"
-          ? "Real-ESRGAN ou son modele AnimeVideo-v3 est inaccessible."
-          : "Executable gifski CLI non valide ou inaccessible."
+          ? "Real-ESRGAN ou son modèle AnimeVideo-v3 est inaccessible."
+          : "Exécutable gifski CLI non valide ou inaccessible."
     };
   }
 
@@ -692,7 +692,7 @@ function buildWatermarkFilter(value) {
   if (!text) return null;
   const fontsDir = path.join(process.env.WINDIR || "C:\\Windows", "Fonts");
   const font = WATERMARK_FONTS.map((name) => path.join(fontsDir, name)).find((file) => fsSync.existsSync(file));
-  if (!font) throw new Error("Aucune police Windows trouvee pour le filigrane de comparaison.");
+  if (!font) throw new Error("Aucune police Windows trouvée pour le filigrane de comparaison.");
   const fontFile = font.replace(/\\/g, "/").replace(/:/g, "\\:");
   return `drawtext=fontfile='${fontFile}':text='${text}':fontsize=h/26:fontcolor=white@0.92:` +
     "borderw=2:bordercolor=black@0.75:x=w*0.03:y=h-th-h*0.03";
@@ -1024,7 +1024,7 @@ async function fixGifskiCadence(gifPath, fps) {
 async function probeVideo(ffprobePath, inputPath) {
   const data = JSON.parse(await execFileText(ffprobePath, ["-v", "error", "-show_streams", "-show_format", "-of", "json", inputPath], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 }));
   const video = data.streams?.find(stream => stream.codec_type === "video");
-  if (!video || !video.width || !video.height) throw new Error("Aucune piste video exploitable.");
+  if (!video || !video.width || !video.height) throw new Error("Aucune piste vidéo exploitable.");
   return { width: video.width, height: video.height, codec: video.codec_name,
     duration: Number(data.format?.duration || video.duration) || null,
     frameRate: video.avg_frame_rate, hasAudio: data.streams.some(stream => stream.codec_type === "audio") };
@@ -1043,8 +1043,8 @@ function buildNativeAnimeFilter(options, fps) {
 
 async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress) {
   const aiModel = aiWorker.normalizeAiModel(options.aiModel);
-  if (aiModel === "apisr" && !tools.apisr) throw new Error("APISR CUDA est indisponible. Verifie tools/ai-runtime.");
-  if (aiModel === "anisd" && !tools.anisd) throw new Error("AniSD TensorRT est indisponible. Verifie tools/anisd et tools/ai-runtime.");
+  if (aiModel === "apisr" && !tools.apisr) throw new Error("APISR CUDA est indisponible. Vérifie tools/ai-runtime.");
+  if (aiModel === "anisd" && !tools.anisd) throw new Error("AniSD TensorRT est indisponible. Vérifie tools/anisd et tools/ai-runtime.");
   if (aiModel === "realesrgan" && (!tools.realesrgan || !tools.realesrganPath)) {
     throw new Error("Real-ESRGAN est requis pour le mode IA Anime.");
   }
@@ -1069,7 +1069,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
     onProgress({
       stage: "enhance",
       progress: 4,
-      message: `Preparation des images pour l'IA Anime a ${roundedFps} FPS`
+      message: `Préparation des images pour l'IA Anime à ${roundedFps} FPS`
     });
 
     await runTool(tools.ffmpegPath, [
@@ -1087,7 +1087,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
     ]);
 
     const inputFrames = (await fs.readdir(inputFramesDir)).filter((name) => name.endsWith(".png"));
-    if (!inputFrames.length) throw new Error("Aucune image n'a pu etre extraite pour l'IA.");
+    if (!inputFrames.length) throw new Error("Aucune image n'a pu être extraite pour l'IA.");
 
     onProgress({
       stage: "enhance",
@@ -1141,7 +1141,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
     onProgress({
       stage: "enhance",
       progress: 31,
-      message: "Assemblage de la source amelioree"
+      message: "Assemblage de la source améliorée"
     });
 
     await runTool(tools.ffmpegPath, [
@@ -1185,7 +1185,7 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
   } catch (error) {
     await fs.rm(workDir, { recursive: true, force: true });
     if (error.cancelled) throw error;
-    throw new Error(`Amelioration IA Anime impossible: ${compactError(error)}`);
+    throw new Error(`Amélioration IA Anime impossible: ${compactError(error)}`);
   }
 }
 
@@ -1221,7 +1221,7 @@ async function prepareInterpolatedSource(tools, inputPath, jobDir, options, onPr
     ], { cwd: workDir });
 
     const kept = interpolation.parseSceneScores(await fs.readFile(path.join(workDir, interpolation.SCORES_FILE), "utf8"));
-    if (!kept.length) throw new Error("Aucune image n'a pu etre extraite pour la fluidification.");
+    if (!kept.length) throw new Error("Aucune image n'a pu être extraite pour la fluidification.");
     const durationSeconds = getEffectiveDuration(await getDurationSeconds(tools.ffprobePath, inputPath), options);
     const plan = interpolation.planInterpolation({
       kept,
@@ -1270,7 +1270,7 @@ async function prepareInterpolatedSource(tools, inputPath, jobDir, options, onPr
       return fs.link(from, to).catch(() => fs.copyFile(from, to));
     }));
 
-    onProgress({ stage: "interpolate", progress: progress.end, message: "Assemblage de la source fluidifiee" });
+    onProgress({ stage: "interpolate", progress: progress.end, message: "Assemblage de la source fluidifiée" });
     await runTool(tools.ffmpegPath, [
       "-hide_banner", "-loglevel", "warning", "-y",
       "-framerate", String(targetFps),
@@ -1334,7 +1334,7 @@ function compactError(error) {
 
 function formatAttemptLabel(attempt) {
   if (attempt.engine === "gifski") {
-    return `gifski ${attempt.size}px, ${attempt.fps} FPS, qualite ${attempt.quality}`;
+    return `gifski ${attempt.size}px, ${attempt.fps} FPS, qualité ${attempt.quality}`;
   }
 
   return `FFmpeg ${attempt.size}px, ${attempt.fps} FPS, ${attempt.colors} couleurs`;
@@ -1580,13 +1580,13 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   const tools = await getToolStatus();
   if (!tools.ffmpeg) {
-    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et vérifie qu'il est disponible dans le PATH Windows.");
   }
 
   const enhancement = normalizeEnhancement(options.enhancement);
   const outputDir = path.join(jobDir, "output");
   await fs.mkdir(outputDir, { recursive: true });
-  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la video" });
+  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la vidéo" });
 
   const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
   const durationSeconds = getEffectiveDuration(sourceDurationSeconds, options);
@@ -1604,7 +1604,7 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
     currentAttempt: 1,
     totalAttempts: 1,
     durationSeconds,
-    message: `Encodage H.264 pour Luma a ${Math.round(fps)} FPS`
+    message: `Encodage H.264 pour Luma à ${Math.round(fps)} FPS`
   });
 
   const selectedBase = {
@@ -1674,7 +1674,7 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
     progress: 100,
     attempts,
     selected,
-    message: "MP4 pour Luma pret"
+    message: "MP4 pour Luma prêt"
   });
 
   return {
@@ -1703,7 +1703,7 @@ async function optimizeGif(inputPath, jobDir, options = {}) {
   if (studioTools.hasStudioWork(studio)) {
     const tools = await getToolStatus();
     if (!tools.ffmpeg) {
-      throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+      throw new Error("FFmpeg est introuvable. Installe FFmpeg et vérifie qu'il est disponible dans le PATH Windows.");
     }
     const sourceDuration = await getDurationSeconds(tools.ffprobePath, inputPath);
     const prepared = await studioTools.prepareStudioSource({
@@ -1746,9 +1746,9 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   const tools = await getToolStatus();
   if (!tools.ffmpeg) {
-    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et vérifie qu'il est disponible dans le PATH Windows.");
   }
-  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la video" });
+  onProgress({ stage: "analyse", progress: 3, message: "Analyse de la vidéo" });
   const sourceDuration = await getDurationSeconds(tools.ffprobePath, inputPath);
   const durationSeconds = getEffectiveDuration(sourceDuration, options);
   const enhancement = normalizeEnhancement(options.enhancement);
@@ -1788,7 +1788,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   const tools = await getToolStatus();
   if (!tools.ffmpeg) {
-    throw new Error("FFmpeg est introuvable. Installe FFmpeg et verifie qu'il est disponible dans le PATH Windows.");
+    throw new Error("FFmpeg est introuvable. Installe FFmpeg et vérifie qu'il est disponible dans le PATH Windows.");
   }
 
   const targetMiB = normalizeTargetMiB(options.targetMiB);
@@ -1801,7 +1801,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
   onProgress({
     stage: "analyse",
     progress: 3,
-    message: "Analyse de la video"
+    message: "Analyse de la vidéo"
   });
 
   const sourceDurationSeconds = await getDurationSeconds(tools.ffprobePath, inputPath);
@@ -1825,8 +1825,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
     tools,
     durationSeconds,
     message: tools.gifski && (options.engine || "auto") !== "ffmpeg"
-      ? "Preparation des essais avec gifski"
-      : "Preparation des essais avec FFmpeg"
+      ? "Préparation des essais avec gifski"
+      : "Préparation des essais avec FFmpeg"
   });
 
   let bestOverLimit = null;
@@ -1926,8 +1926,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         attempt: entry,
         attempts,
         message: entry.ok
-          ? `Profil retenu a ${entry.mib} MiB`
-          : `Essai trop lourd a ${entry.mib} MiB`
+          ? `Profil retenu à ${entry.mib} MiB`
+          : `Essai trop lourd à ${entry.mib} MiB`
       });
 
       const candidate = { entry, path: attemptPath };
@@ -1967,8 +1967,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
           totalAttempts: plan.length,
           attempts,
           message: entry.ok
-            ? "Polissage ajoute pour se rapprocher de la limite"
-            : "Affinage ajoute pour reduire sans casser la fluidite"
+            ? "Polissage ajouté pour se rapprocher de la limite"
+            : "Affinage ajouté pour réduire sans casser la fluidité"
         });
         continue;
       }
@@ -2007,8 +2007,8 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
         attempt: failedEntry,
         attempts,
         message: attempt.engine === "gifski"
-          ? "gifski a echoue, passage au profil suivant"
-          : "Un essai FFmpeg a echoue"
+          ? "gifski a échoué, passage au profil suivant"
+          : "Un essai FFmpeg a échoué"
       });
 
       if (attempt.engine === "gifski" && (options.engine || "auto") === "auto") {
@@ -2017,7 +2017,7 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
       }
 
       if (attempt.engine === "gifski") {
-        throw new Error(`gifski n'a pas pu encoder cette video: ${failedEntry.error}`);
+        throw new Error(`gifski n'a pas pu encoder cette vidéo : ${failedEntry.error}`);
       }
     } finally {
       await fs.rm(palettePath, { force: true });
@@ -2042,10 +2042,10 @@ async function optimizeGifInternal(inputPath, jobDir, options = {}) {
     attempts,
     selected: selected.entry,
     message: unlimited
-      ? "GIF genere sans limite de taille"
+      ? "GIF généré sans limite de taille"
       : bestSuccess
-      ? "GIF genere sous la limite"
-      : "Meilleur essai genere, encore au-dessus de la limite"
+      ? "GIF généré sous la limite"
+      : "Meilleur essai généré, encore au-dessus de la limite"
   });
 
   return {

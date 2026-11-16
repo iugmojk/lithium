@@ -227,7 +227,7 @@ function toSavedFields(fields) {
 
 // Une conversion « en cours » dans son job.json mais absente de la mémoire du
 // serveur a été interrompue par l'arrêt de KGO : elle ne finira jamais.
-const INTERRUPTED_MESSAGE = "Conversion interrompue : KGO a ete ferme pendant la conversion.";
+const INTERRUPTED_MESSAGE = "Conversion interrompue : KGO a été fermé pendant la conversion.";
 
 function reviveInterruptedManifest(manifest) {
   if (manifest.status !== "running" && manifest.status !== "queued") return manifest;
@@ -550,7 +550,7 @@ async function retryPendingLumaSends() {
       const filePath = resolveCompletedOutput(job);
       let luma;
       try {
-        if (!filePath) throw new Error("Le fichier resultat n'existe plus.");
+        if (!filePath) throw new Error("Le fichier résultat n'existe plus.");
         luma = lumaSuccess(await lumaBridge.sendToLuma(filePath, job.luma.mode, lumaContext(job)));
         sent += 1;
       } catch (error) {
@@ -574,14 +574,14 @@ async function handleAddJobToLuma(req, res, jobId) {
   const job = await findHistoryJob(jobId);
   const filePath = resolveCompletedOutput(job);
   if (!filePath) {
-    sendJson(res, 404, { ok: false, error: "Resultat termine introuvable." });
+    sendJson(res, 404, { ok: false, error: "Résultat terminé introuvable." });
     return;
   }
   try {
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) throw new Error("not a file");
   } catch {
-    sendJson(res, 404, { ok: false, error: "Le fichier resultat n'existe plus." });
+    sendJson(res, 404, { ok: false, error: "Le fichier résultat n'existe plus." });
     return;
   }
 
@@ -625,7 +625,7 @@ async function handleRevealJob(_req, res, jobId) {
   const filePath = resolveCompletedOutput(job);
   const stat = filePath ? await fs.stat(filePath).catch(() => null) : null;
   if (!stat?.isFile()) {
-    sendJson(res, 404, { ok: false, error: "Le fichier resultat n'existe plus." });
+    sendJson(res, 404, { ok: false, error: "Le fichier résultat n'existe plus." });
     return;
   }
   revealLauncher(filePath);
@@ -737,7 +737,7 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
     req.on("data", (chunk) => {
       total += chunk.length;
       if (total > maxBytes) {
-        const error = new Error("Requete trop longue.");
+        const error = new Error("Requête trop longue.");
         error.statusCode = 413;
         reject(error);
         req.destroy();
@@ -814,7 +814,7 @@ function normalizeTikTokUrl(value) {
   const host = parsed.hostname.toLowerCase();
   const isTikTokHost = host === "tiktok.com" || host.endsWith(".tiktok.com");
   if (!["http:", "https:"].includes(parsed.protocol) || !isTikTokHost) {
-    const error = new Error("Seuls les liens TikTok sont acceptes ici.");
+    const error = new Error("Seuls les liens TikTok sont acceptés ici.");
     error.statusCode = 400;
     throw error;
   }
@@ -948,7 +948,7 @@ function parseTikTokPageData(html, sourceUrl) {
   const bodyStart = markerIndex >= 0 ? html.indexOf(">", markerIndex) + 1 : -1;
   const bodyEnd = bodyStart > 0 ? html.indexOf("</script>", bodyStart) : -1;
   if (markerIndex < 0 || bodyStart <= 0 || bodyEnd <= bodyStart) {
-    throw new Error("Chrome a ouvert TikTok, mais les donnees de la video sont absentes.");
+    throw new Error("Chrome a ouvert TikTok, mais les données de la vidéo sont absentes.");
   }
 
   let itemInfo = null;
@@ -956,7 +956,7 @@ function parseTikTokPageData(html, sourceUrl) {
     const pageData = JSON.parse(html.slice(bodyStart, bodyEnd));
     itemInfo = pageData.__DEFAULT_SCOPE__?.["webapp.video-detail"]?.itemInfo || null;
   } catch {
-    throw new Error("Chrome a ouvert TikTok, mais les donnees de la video sont illisibles.");
+    throw new Error("Chrome a ouvert TikTok, mais les données de la vidéo sont illisibles.");
   }
 
   const item = itemInfo?.itemStruct;
@@ -964,7 +964,7 @@ function parseTikTokPageData(html, sourceUrl) {
     itemInfo?.statusCode !== null &&
     Number(itemInfo.statusCode) !== 0;
   if (!item || hasErrorStatus || !item.video) {
-    throw new Error(itemInfo?.statusMsg || "TikTok n'a pas fourni de video publique a Chrome.");
+    throw new Error(itemInfo?.statusMsg || "TikTok n'a pas fourni de vidéo publique à Chrome.");
   }
 
   const expectedSizes = new Set();
@@ -1115,15 +1115,15 @@ function runChromeHeadless(chromePath, args, timeoutMs = CHROME_FALLBACK_TIMEOUT
         return;
       }
       if (timedOut) {
-        reject(new Error("Le secours Chrome a depasse 45 secondes."));
+        reject(new Error("Le secours Chrome a dépassé 45 secondes."));
         return;
       }
       if (totalBytes > CHROME_FALLBACK_MAX_HTML_BYTES) {
-        reject(new Error("La page TikTok recue par Chrome est anormalement volumineuse."));
+        reject(new Error("La page TikTok reçue par Chrome est anormalement volumineuse."));
         return;
       }
       if (code !== 0) {
-        reject(new Error(compactToolError(errorOutput) || `Chrome a quitte avec le code ${code}.`));
+        reject(new Error(compactToolError(errorOutput) || `Chrome a quitté avec le code ${code}.`));
         return;
       }
       resolve(Buffer.concat(chunks).toString("utf8"));
@@ -1207,7 +1207,7 @@ async function handleTikTokSearch(req, res) {
   const query = normalizeInboxText(body?.query, 400);
   const limit = Math.max(1, Math.min(8, Number(body?.limit) || 6));
   if (!query) {
-    sendJson(res, 400, { ok: false, error: "La requete TikTok est obligatoire." });
+    sendJson(res, 400, { ok: false, error: "La requête TikTok est obligatoire." });
     return;
   }
   const cacheKey = `${query.toLocaleLowerCase()}|${limit}`;
@@ -1268,15 +1268,15 @@ async function downloadTikTokWithChrome(url, jobDir, onProgress) {
     onProgress({
       stage: "download",
       progress: 13,
-      message: "Chrome a charge la video TikTok"
+      message: "Chrome a chargé la vidéo TikTok"
     });
 
     const page = parseTikTokPageData(html, url);
     const cachedVideos = await findCachedTikTokVideos(cacheDir, page.expectedSizes);
     if (!cachedVideos.length) {
       throw new Error(
-        "Chrome a lu la page, mais le MP4 n'a pas ete retrouve dans son cache " +
-        "(video servie par morceaux, probablement trop volumineuse pour tenir en un seul fichier de cache)."
+        "Chrome a lu la page, mais le MP4 n'a pas été retrouvé dans son cache " +
+        "(vidéo servie par morceaux, probablement trop volumineuse pour tenir en un seul fichier de cache)."
       );
     }
 
@@ -1285,7 +1285,7 @@ async function downloadTikTokWithChrome(url, jobDir, onProgress) {
     let lastError = null;
     for (const cachedVideo of cachedVideos) {
       if (cachedVideo.size > MAX_TIKTOK_BYTES) {
-        lastError = new Error("La video TikTok depasse la limite de 4 GiB.");
+        lastError = new Error("La vidéo TikTok dépasse la limite de 4 GiB.");
         continue;
       }
       await fs.copyFile(cachedVideo.filePath, videoPath);
@@ -1294,7 +1294,7 @@ async function downloadTikTokWithChrome(url, jobDir, onProgress) {
         return { videoPath, metadata: { ...page.metadata, acquisition: "chrome-cache", qualityVerified: false } };
       }
       await fs.rm(videoPath, { force: true }).catch(() => {});
-      lastError = new Error("Le fichier du cache ne correspond pas a la duree de la video TikTok.");
+      lastError = new Error("Le fichier du cache ne correspond pas à la durée de la vidéo TikTok.");
     }
     throw lastError;
   } finally {
@@ -1416,7 +1416,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
     stage: "download",
     progress: 3,
     tools,
-    message: "Connexion a TikTok"
+    message: "Connexion à TikTok"
   });
 
   let chromeDownload = null;
@@ -1432,13 +1432,13 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
         onProgress({
           stage: "download",
           progress: 3 + percent * 0.15,
-          message: `Telechargement TikTok - ${Math.round(percent)}%`
+          message: `Téléchargement TikTok - ${Math.round(percent)}%`
         });
       } else if (/Extracting URL|Downloading webpage|Downloading video/i.test(text)) {
         onProgress({
           stage: "download",
           progress: 6,
-          message: "Preparation du MP4 TikTok"
+          message: "Préparation du MP4 TikTok"
         });
       }
     }
@@ -1452,7 +1452,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
     } catch (error) {
       if (jobContext.isCancelled()) throw jobContext.cancelledError();
       if (error.cancelled || error.timedOut || error.exitCode === undefined) throw error;
-      throw new Error(compactToolError(combinedOutput) || `yt-dlp a quitte avec le code ${error.exitCode}.`);
+      throw new Error(compactToolError(combinedOutput) || `yt-dlp a quitté avec le code ${error.exitCode}.`);
     }
   } catch (error) {
     if (error.cancelled) throw error;
@@ -1461,7 +1461,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
       chromeDownload = await downloadTikTokWithChrome(url, jobDir, onProgress);
     } catch (chromeError) {
       throw await withYtdlpHint(
-        new Error(`TikTok bloque yt-dlp et le secours Chrome a echoue : ${chromeError.message}`),
+        new Error(`TikTok bloque yt-dlp et le secours Chrome a échoué : ${chromeError.message}`),
         tools.ytdlpPath
       );
     }
@@ -1469,7 +1469,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
 
   let videoPath = chromeDownload?.videoPath || await findDownloadedVideo(jobDir);
   if (!videoPath) {
-    throw new Error("La preparation TikTok n'a pas produit de MP4 exploitable.");
+    throw new Error("La préparation TikTok n'a pas produit de MP4 exploitable.");
   }
 
   const info = chromeDownload ? null : await readTikTokInfo(jobDir);
@@ -1481,7 +1481,7 @@ async function downloadTikTokVideo(url, jobDir, onProgress) {
   onProgress({
     stage: "download",
     progress: 19,
-    message: `${metadata.accountName} pret`
+    message: `${metadata.accountName} prêt`
   });
 
   return { videoPath, metadata };
@@ -1547,13 +1547,13 @@ function buildEncodeOptions(fields = {}) {
 function resultMessage(result) {
   if (result.selected?.codecLabel) {
     return result.ok
-      ? `Video ${result.selected.codecLabel} prete.`
-      : `Video ${result.selected.codecLabel} prete, au-dessus de la taille visee.`;
+      ? `Vidéo ${result.selected.codecLabel} prête.`
+      : `Vidéo ${result.selected.codecLabel} prête, au-dessus de la taille visée.`;
   }
-  if (result.format === "mp4") return "MP4 pour Luma pret.";
-  if (result.targetMiB === UNLIMITED_TARGET) return "GIF genere sans limite de taille.";
+  if (result.format === "mp4") return "MP4 pour Luma prêt.";
+  if (result.targetMiB === UNLIMITED_TARGET) return "GIF généré sans limite de taille.";
   return result.ok
-    ? "GIF genere sous la limite."
+    ? "GIF généré sous la limite."
     : "Aucun profil teste ne passe sous la limite. Le meilleur essai est fourni.";
 }
 
@@ -1607,7 +1607,7 @@ async function handleCreateJob(req, res) {
   pruneOldJobs();
   if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
     req.resume();
-    sendJson(res, 429, { ok: false, error: "Trop d'envois en meme temps : reessaie dans un instant." });
+    sendJson(res, 429, { ok: false, error: "Trop d'envois en même temps : réessaie dans un instant." });
     return;
   }
 
@@ -1629,7 +1629,7 @@ async function handleCreateJob(req, res) {
 
   if (!upload || upload.size === 0) {
     await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
-    sendJson(res, 400, { ok: false, error: "Aucun MP4 recu." });
+    sendJson(res, 400, { ok: false, error: "Aucun MP4 reçu." });
     return;
   }
 
@@ -1641,7 +1641,7 @@ async function handleCreateJob(req, res) {
     jobId,
     jobDir,
     fields,
-    message: "Fichier recu",
+    message: "Fichier reçu",
     inputName,
     inputPath,
     sourceType: "file"
@@ -1665,7 +1665,7 @@ async function handleCreateUrlJob(req, res) {
     jobId,
     jobDir,
     fields,
-    message: "Lien TikTok recu",
+    message: "Lien TikTok reçu",
     inputName: "TikTok",
     sourceType: "tiktok",
     sourceUrl,
@@ -1685,7 +1685,7 @@ async function handleCreateSourceJob(req, res) {
   const sourcePath = await getSourceVideoPath(sourceId);
   const sourceManifest = await readSourceManifest(sourceId);
   if (!sourcePath) {
-    sendJson(res, 404, { ok: false, error: "Source TikTok introuvable. Ajoute a nouveau le lien." });
+    sendJson(res, 404, { ok: false, error: "Source TikTok introuvable. Ajoute à nouveau le lien." });
     return;
   }
 
@@ -1701,7 +1701,7 @@ async function handleCreateSourceJob(req, res) {
     jobId,
     jobDir,
     fields,
-    message: sourceManifest.sourceType === "luma" ? "Source Luma prete" : "Source TikTok prete",
+    message: sourceManifest.sourceType === "luma" ? "Source Luma prête" : "Source TikTok prête",
     inputName,
     inputPath,
     sourceType: sourceManifest.sourceType === "luma" ? "luma" : "tiktok",
@@ -1769,7 +1769,7 @@ function refreshWaitingMessages() {
     updateJob(entry.job, {
       message: ahead
         ? `En attente : ${ahead} conversion${ahead > 1 ? "s" : ""} avant celle-ci`
-        : "Demarrage imminent"
+        : "Démarrage imminent"
     });
   });
 }
@@ -1807,7 +1807,7 @@ function markJobStopped(job, error) {
       status: "cancelled",
       progress: 100,
       stage: "cancelled",
-      message: "Conversion annulee",
+      message: "Conversion annulée",
       error: null,
       completedAt
     });
@@ -1817,7 +1817,7 @@ function markJobStopped(job, error) {
     status: "error",
     progress: 100,
     stage: "error",
-    message: "Conversion arretee",
+    message: "Conversion arrêtée",
     error: error.message || "Erreur inconnue.",
     completedAt
   });
@@ -1884,7 +1884,7 @@ async function runJob(job) {
     status: "running",
     stage: "preparation",
     progress: 2,
-    message: "Preparation de la conversion"
+    message: "Préparation de la conversion"
   });
 
   const fields = job.fields;
@@ -1897,7 +1897,7 @@ async function runJob(job) {
       accountSlug: downloaded.metadata.accountSlug,
       stage: "preparation",
       progress: 20,
-      message: "Preparation de la conversion"
+      message: "Préparation de la conversion"
     });
     await writeJobManifest(job);
   }
@@ -1924,7 +1924,7 @@ async function runJob(job) {
     updateJob(job, {
       stage: "luma",
       progress: 99,
-      message: afterConvert === "add" ? "Envoi a Luma" : "Envoi a Luma et creation de la scene",
+      message: afterConvert === "add" ? "Envoi à Luma" : "Envoi à Luma et création de la scène",
       outputName: result.outputName
     });
     try {
@@ -2120,7 +2120,7 @@ function rejectUntrustedRequest(req, res) {
   const port = req.socket.localPort;
   const host = req.headers.host;
   if (host && !isLocalHost(host, port)) {
-    sendJson(res, 403, { ok: false, error: "Hote non local refuse." });
+    sendJson(res, 403, { ok: false, error: "Hôte non local refusé." });
     return true;
   }
   if (SAFE_METHODS.has(req.method)) return false;
@@ -2128,14 +2128,14 @@ function rejectUntrustedRequest(req, res) {
   const route = `${req.method} ${getRequestPathname(req)}`;
   if (OWN_ORIGIN_ROUTES.has(route)) {
     if (!isOwnOrigin(origin, port)) {
-      sendJson(res, 403, { ok: false, error: "Reglage reserve a l'interface de KGO." });
+      sendJson(res, 403, { ok: false, error: "Réglage réservé à l'interface de KGO." });
       return true;
     }
     return false;
   }
   if (!origin || isOwnOrigin(origin, port)) return false;
   if (EXTENSION_ORIGIN_PATTERN.test(origin) && EXTENSION_ROUTES.has(route)) return false;
-  sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
+  sendJson(res, 403, { ok: false, error: "Requête d'une autre origine refusée." });
   return true;
 }
 
@@ -2144,7 +2144,7 @@ function rejectUntrustedRequest(req, res) {
 function rejectForeignRequest(req, res) {
   const origin = req.headers.origin;
   if (origin && !isOwnOrigin(origin, req.socket.localPort)) {
-    sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
+    sendJson(res, 403, { ok: false, error: "Requête d'une autre origine refusée." });
     return true;
   }
   if (!String(req.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
@@ -2157,7 +2157,7 @@ function rejectForeignRequest(req, res) {
 async function normalizeInboxFile(body) {
   const rawPath = String(body?.path || "").trim();
   if (!rawPath || !path.isAbsolute(rawPath) || !INBOX_FILE_PATTERN.test(rawPath)) {
-    const error = new Error("Indique le chemin absolu d'une video ou d'un GIF.");
+    const error = new Error("Indique le chemin absolu d'une vidéo ou d'un GIF.");
     error.statusCode = 400;
     throw error;
   }
@@ -2174,7 +2174,7 @@ async function normalizeInboxFile(body) {
     throw error;
   }
   if (!await hasVideoSignature(resolved)) {
-    const error = new Error("Ce fichier n'est pas une video ou un GIF reconnu.");
+    const error = new Error("Ce fichier n'est pas une vidéo ou un GIF reconnu.");
     error.statusCode = 415;
     throw error;
   }
@@ -2207,17 +2207,17 @@ async function handleAddFileToInbox(req, res) {
 async function handleCreateInboxSource(_req, res, inboxId) {
   const entry = (await readInbox()).find((item) => item.id === inboxId && item.path);
   if (!entry) {
-    sendJson(res, 404, { ok: false, error: "Entree de boite d'entree introuvable." });
+    sendJson(res, 404, { ok: false, error: "Entrée de boîte d'entrée introuvable." });
     return;
   }
   const stat = await fs.stat(entry.path).catch(() => null);
   if (!stat?.isFile()) {
-    sendJson(res, 404, { ok: false, error: "Le fichier envoye n'existe plus." });
+    sendJson(res, 404, { ok: false, error: "Le fichier envoyé n'existe plus." });
     return;
   }
   // Le fichier a pu être remplacé depuis son dépôt dans la boîte.
   if (!INBOX_FILE_PATTERN.test(entry.path) || !await hasVideoSignature(entry.path)) {
-    sendJson(res, 415, { ok: false, error: "Ce fichier n'est pas une video ou un GIF reconnu." });
+    sendJson(res, 415, { ok: false, error: "Ce fichier n'est pas une vidéo ou un GIF reconnu." });
     return;
   }
   const sourceId = crypto.randomUUID();
@@ -2228,7 +2228,7 @@ async function handleCreateInboxSource(_req, res, inboxId) {
     let videoPath;
     if (TRANSCODE_PATTERN.test(entry.path)) {
       const tools = await getToolStatus();
-      if (!tools.ffmpeg) throw new Error("FFmpeg est introuvable : impossible de preparer cette source.");
+      if (!tools.ffmpeg) throw new Error("FFmpeg est introuvable : impossible de préparer cette source.");
       videoPath = path.join(sourceDir, `${baseName}.mp4`);
       await runTool(tools.ffmpegPath, [
         // -progress : sortie régulière, que le délai d'inactivité de runTool surveille.
@@ -2264,7 +2264,7 @@ async function handleCreateJobSource(_req, res, jobId) {
   const inputPath = resolveJobInput(job);
   const stat = inputPath ? await fs.stat(inputPath).catch(() => null) : null;
   if (!stat?.isFile()) {
-    sendJson(res, 404, { ok: false, error: "La video source de cette conversion n'existe plus." });
+    sendJson(res, 404, { ok: false, error: "La vidéo source de cette conversion n'existe plus." });
     return;
   }
   const sourceId = crypto.randomUUID();
@@ -2369,7 +2369,7 @@ async function createLocalFileJob(filePath, rawFields = {}, meta = {}) {
     jobId,
     jobDir,
     fields: { ...fields, queueName },
-    message: meta.message || "Fichier recu",
+    message: meta.message || "Fichier reçu",
     inputName,
     inputPath,
     sourceType: "file",
@@ -2390,8 +2390,8 @@ const folderWatcher = new FolderWatcher({
   statePath: WATCH_FILE,
   convert: async (filePath, fields) => {
     const job = await createLocalFileJob(filePath, fields, {
-      batchName: "Dossier surveille",
-      message: "Depose dans le dossier surveille",
+      batchName: "Dossier surveillé",
+      message: "Déposé dans le dossier surveillé",
       origin: { app: "watch-folder" }
     });
     return { id: job.id, message: job.luma?.message || job.message };

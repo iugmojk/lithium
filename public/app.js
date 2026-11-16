@@ -249,16 +249,20 @@ function readStoredQueueSequence() {
   }
 }
 
+// Volume des aperçus : 25 % au premier lancement, jamais plein volume par
+// défaut ; ensuite le dernier réglage choisi.
+const DEFAULT_PREVIEW_VOLUME = 0.25;
+
 function readStoredAudio() {
   try {
     const stored = JSON.parse(localStorage.getItem(AUDIO_STORAGE_KEY) || "null");
     const volume = Number(stored?.volume);
     return {
-      volume: Number.isFinite(volume) ? clampNumber(volume, 0, 1) : 1,
+      volume: stored && Number.isFinite(volume) ? clampNumber(volume, 0, 1) : DEFAULT_PREVIEW_VOLUME,
       muted: Boolean(stored?.muted)
     };
   } catch {
-    return { volume: 1, muted: false };
+    return { volume: DEFAULT_PREVIEW_VOLUME, muted: false };
   }
 }
 
@@ -524,7 +528,31 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function readJsonResponse(response, fallbackMessage = "Reponse serveur invalide.") {
+// Appel à l'API de KGO : délai maximal, message clair si le serveur est arrêté
+// ou ne répond plus, réponse JSON lue. Rend { response, payload } ; c'est à
+// l'appelant de regarder response.ok.
+const API_TIMEOUT_MS = 30000;
+
+async function apiRequest(url, { method = "GET", json, timeoutMs = API_TIMEOUT_MS, fallback = "Requête impossible." } = {}) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      cache: "no-store",
+      headers: json === undefined ? undefined : { "content-type": "application/json" },
+      body: json === undefined ? undefined : JSON.stringify(json),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    throw new Error(error?.name === "TimeoutError"
+      ? "Le serveur KGO ne répond pas. Réessaie dans un instant."
+      : "Serveur KGO injoignable : vérifie qu'il tourne, puis réessaie.");
+  }
+  const payload = await readJsonResponse(response, fallback);
+  return { response, payload };
+}
+
+async function readJsonResponse(response, fallbackMessage = "Réponse serveur invalide.") {
   const text = await response.text();
   try {
     return text ? JSON.parse(text) : {};
@@ -1041,7 +1069,7 @@ function applyVideoTheme(colors = currentPalette) {
   root.style.setProperty("--screen-text", rgbToHex(mixRgb(accent, white, 0.35)));
   root.style.setProperty("--button-ink", rgbToHex(mixRgb(accent, black, 0.82)));
   root.style.setProperty("--shadow", `0 24px 80px ${rgba(black, 0.42)}`);
-  if (paletteStatus) paletteStatus.textContent = "Theme applique";
+  if (paletteStatus) paletteStatus.textContent = "Thème appliqué";
 }
 
 function setPreviewMode(mode) {
@@ -1051,7 +1079,9 @@ function setPreviewMode(mode) {
 
   previewSwitch.hidden = !canShowGif;
   for (const button of previewButtons) {
-    button.classList.toggle("active", button.dataset.previewMode === nextMode);
+    const active = button.dataset.previewMode === nextMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   }
 
   if (nextMode === "gif") {
@@ -1130,7 +1160,7 @@ function showFinalGif(url, label = "", historyItem = null) {
   } else {
     mp4Preview.removeAttribute("src");
     gifPreview.src = previewSrc;
-    gifPreview.alt = `Apercu de ${currentGifLabel || "GIF"}`;
+    gifPreview.alt = `Aperçu de ${currentGifLabel || "GIF"}`;
   }
   setPreviewMode("gif");
 }
@@ -1193,7 +1223,7 @@ function updatePaletteButtons() {
   if (paletteResetButton) paletteResetButton.disabled = false;
 }
 
-function renderPalette(colors, label = "Palette prete") {
+function renderPalette(colors, label = "Palette prête") {
   currentPalette = colors.slice(0, 6);
   if (paletteSwatches) {
     paletteSwatches.innerHTML = "";
@@ -1214,7 +1244,7 @@ function renderPalette(colors, label = "Palette prete") {
   setPaletteStatus(currentPalette.length ? label : "En attente");
   if (paletteCopyText) {
     paletteCopyText.textContent = currentPalette.length
-      ? `Ventilos: ${currentPalette.join("  ")}`
+      ? `Ventilos : ${currentPalette.join("  ")}`
       : "Aucune palette.";
   }
   updatePaletteButtons();
@@ -1237,7 +1267,7 @@ function waitForVideoReady() {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error("Video pas encore prete."));
+      reject(new Error("Vidéo pas encore prête."));
     }, 3500);
 
     function cleanup() {
@@ -1254,7 +1284,7 @@ function waitForVideoReady() {
 
     function fail() {
       cleanup();
-      reject(new Error("Lecture video impossible."));
+      reject(new Error("Lecture vidéo impossible."));
     }
 
     videoPreview.addEventListener("loadeddata", done, { once: true });
@@ -1343,7 +1373,7 @@ async function seekForPalette(seconds) {
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error("Deplacement video trop lent."));
+      reject(new Error("Déplacement vidéo trop lent."));
     }, 4500);
 
     function cleanup() {
@@ -1359,7 +1389,7 @@ async function seekForPalette(seconds) {
 
     function fail() {
       cleanup();
-      reject(new Error("Image video inaccessible."));
+      reject(new Error("Image vidéo inaccessible."));
     }
 
     videoPreview.addEventListener("seeked", done, { once: true });
@@ -1376,7 +1406,7 @@ async function extractCurrentPalette(auto = false) {
     const buckets = new Map();
     addCurrentFrameToBuckets(buckets);
     const colors = colorsFromBuckets(buckets);
-    renderPalette(colors, auto ? "Image actuelle" : "Image analysee");
+    renderPalette(colors, auto ? "Image actuelle" : "Image analysée");
   } catch (error) {
     if (!auto) setPaletteStatus(error.message || "Palette impossible");
   }
@@ -1401,7 +1431,7 @@ async function extractClipPalette() {
       await seekForPalette(time);
       addCurrentFrameToBuckets(buckets);
     }
-    renderPalette(colorsFromBuckets(buckets), "Extrait analyse");
+    renderPalette(colorsFromBuckets(buckets), "Extrait analysé");
   } catch (error) {
     setPaletteStatus(error.message || "Palette impossible");
   } finally {
@@ -1428,7 +1458,7 @@ async function copyPalette() {
   const text = `Palette Kraken / ventilateurs: ${currentPalette.join("  ")}`;
   try {
     await navigator.clipboard.writeText(text);
-    setPaletteStatus("Palette copiee");
+    setPaletteStatus("Palette copiée");
   } catch {
     setPaletteStatus(text);
   }
@@ -1486,7 +1516,7 @@ function syncTimelineFromInputs() {
   timelineEnd.value = String(bounds.end);
   const rawStart = Number(startTimeInput.value || 0);
   const rawEnd = endTimeInput.value === "" ? bounds.duration : Number(endTimeInput.value);
-  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= rawStart ? "La fin doit etre apres le debut." : "");
+  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= rawStart ? "La fin doit être après le début." : "");
   updateTimelineVisuals();
   updateEstimate();
   updatePreviewControlState();
@@ -1544,7 +1574,7 @@ function toggleQueuePause() {
   queuePaused = !queuePaused;
   if (!queuePaused) releaseQueuePause();
   runState.textContent = queuePaused
-    ? "Pause demandee : l’element en cours termine, puis la file attend."
+    ? "Pause demandée : l’élément en cours se termine, puis la file attend."
     : "Reprise de la file...";
   renderQueue();
   updateButtonState();
@@ -1613,13 +1643,13 @@ function updateButtonState() {
     const unlimited = activeItem && (activeItem.selected?.targetMiB || activeItem.targetMiB) === "unlimited";
     optimizeMoreButton.disabled = isBusy || !toolsReady || !activeItem || !activeItem.downloadUrl ||
       isMp4Url(activeItem.downloadUrl) || itemMissingAi(activeItem) || unlimited;
-    optimizeMoreButton.title = unlimited ? "Deja encode au meilleur profil, sans limite de taille" : "";
+    optimizeMoreButton.title = unlimited ? "Déjà encodé au meilleur profil, sans limite de taille" : "";
   }
   if (compareButton) {
     compareButton.disabled = isBusy || !toolsReady || !canCompareItem(getActiveItem()) || getCompareVariants().length < 2;
   }
   if (!isBusy && missingAnimeAi && toolsReady) {
-    runState.textContent = "Ce profil Luma demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
+    runState.textContent = "Ce profil Luma demande un moteur IA disponible. Vérifie-le dans Paramètres avancés.";
   }
 }
 
@@ -1683,7 +1713,7 @@ function updateSizeEstimate() {
   if (!queue.length || !Number.isFinite(duration) || duration <= 0) {
     estimateBadge.className = "";
     estimateBadge.textContent = "Estimation en attente";
-    estimatePanel.textContent = "Selectionne une video pour obtenir une estimation.";
+    estimatePanel.textContent = "Sélectionne une vidéo pour obtenir une estimation.";
     return;
   }
 
@@ -1713,13 +1743,13 @@ function updateSizeEstimate() {
       ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
       : "";
     estimatePanel.textContent =
-      `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
+      `${formatSeconds(duration)} à ${fps} FPS max, environ ${frames} images encodées en H.264 pour Luma, sans limite de taille ni palette.${aiNote}`;
     return;
   }
   const enhancementNote = enhancement === "anime-ai"
     ? " L'IA Anime traitera d'abord chaque image et peut prendre plusieurs minutes."
     : enhancement === "clean"
-      ? " Le nettoyage reduira les artefacts avant l'encodage."
+      ? " Le nettoyage réduira les artefacts avant l'encodage."
       : "";
   if (unlimited) {
     // Mesure sur des GIF 640 x 640 au meilleur profil : 60 a 155 Ko par image,
@@ -1727,7 +1757,7 @@ function updateSizeEstimate() {
     const mib = (kbPerFrame) => Math.max(1, Math.round(frames * kbPerFrame / 1024));
     estimateBadge.className = mib(117) > 300 ? "warn" : "good";
     estimateBadge.textContent = `≈ ${mib(117)} MiB`;
-    estimatePanel.textContent = `${formatSeconds(duration)} a ${fps} FPS max, environ ${frames} images encodees au meilleur profil, sans limite de taille : autour de ${mib(117)} MiB (${mib(60)} a ${mib(160)} MiB selon l'image).${enhancementNote}`;
+    estimatePanel.textContent = `${formatSeconds(duration)} à ${fps} FPS max, environ ${frames} images encodées au meilleur profil, sans limite de taille : autour de ${mib(117)} MiB (${mib(60)} à ${mib(160)} MiB selon l'image).${enhancementNote}`;
     return;
   }
   const pixelLoad = frames * 640 * 640;
@@ -1737,14 +1767,14 @@ function updateSizeEstimate() {
 
   estimateBadge.className = level;
   estimateBadge.textContent = label;
-  const fpsLabel = fps >= 60 ? "60 FPS max experimental" : `${fps} FPS max`;
-  const experimentalNote = fps >= 60 ? " Le format GIF peut recaler legerement le timing selon le lecteur." : "";
-  estimatePanel.textContent = `${formatSeconds(duration)} a ${fpsLabel}, environ ${frames} images a optimiser pour ${targetMiB} MiB.${experimentalNote}${enhancementNote} ${
+  const fpsLabel = fps >= 60 ? "60 FPS max expérimental" : `${fps} FPS max`;
+  const experimentalNote = fps >= 60 ? " Le format GIF peut recaler légèrement le timing selon le lecteur." : "";
+  estimatePanel.textContent = `${formatSeconds(duration)} à ${fpsLabel}, environ ${frames} images à optimiser pour ${targetMiB} MiB.${experimentalNote}${enhancementNote} ${
     level === "hard"
-      ? "Il faudra probablement baisser FPS, couleurs ou duree."
+      ? "Il faudra probablement baisser FPS, couleurs ou durée."
       : level === "warn"
-        ? "L'affinage devrait aider a rester proche de la limite."
-        : "La conversion devrait garder une bonne marge de qualite."
+        ? "L'affinage devrait aider à rester proche de la limite."
+        : "La conversion devrait garder une bonne marge de qualité."
   }`;
 }
 
@@ -1754,11 +1784,11 @@ function updateEnhancementUi() {
   enhancementHint.classList.toggle("ai", mode === "anime-ai");
   enhancementHint.textContent = mode === "anime-ai"
     ? (aiModelSelect.value === "apisr" ? "APISR reconstruit les traits avec ta carte NVIDIA. Compare le rendu selon la source ; les textures peuvent changer."
-      : aiModelSelect.value === "anisd" ? "AniSD nettoie la compression sans redessiner, via TensorRT. Plus lent qu'APISR ; le premier usage prepare le moteur (environ 45 s)."
+      : aiModelSelect.value === "anisd" ? "AniSD nettoie la compression sans redessiner, via TensorRT. Plus lent qu'APISR ; le premier usage prépare le moteur (environ 45 s)."
       : "Real-ESRGAN reconstruit les contours et textures avant la conversion.")
     : mode === "clean"
-      ? "Nettoyage leger des blocs, du bruit et des contours avec FFmpeg."
-      : "Aucun traitement supplementaire.";
+      ? "Nettoyage léger des blocs, du bruit et des contours avec FFmpeg."
+      : "Aucun traitement supplémentaire.";
   interpolationHint.hidden = !interpolationToggle.checked;
 }
 
@@ -1804,7 +1834,7 @@ function renderToolStatus(tools, appVersion = "") {
   for (const item of items) {
     const pill = document.createElement("span");
     pill.className = `pill ${item.ok ? "ok" : "missing"}`;
-    pill.textContent = item.customText || (item.ok ? `${item.label} pret` : `${item.label} absent${item.optional ? " optionnel" : ""}`);
+    pill.textContent = item.customText || (item.ok ? `${item.label} prêt` : `${item.label} absent${item.optional ? " optionnel" : ""}`);
     toolStatus.appendChild(pill);
   }
 
@@ -1821,13 +1851,13 @@ function renderToolStatus(tools, appVersion = "") {
   updateEnhancementUi();
 
   tiktokStatusBadge.className = tools.ytdlp ? "ok" : "error";
-  tiktokStatusBadge.textContent = tools.ytdlp ? "yt-dlp pret" : "yt-dlp absent";
+  tiktokStatusBadge.textContent = tools.ytdlp ? "yt-dlp prêt" : "yt-dlp absent";
   addTiktokButton.disabled = isBusy || !tools.ytdlp || !serverVersionOk;
 
   if (!serverVersionOk) {
     runState.textContent = "Serveur ancien. Ferme node.exe puis relance Kraken GIF Optimizer.";
   } else if (!tools.ffmpeg) {
-    runState.textContent = "FFmpeg doit etre installe avant la conversion.";
+    runState.textContent = "FFmpeg doit être installé avant la conversion.";
   } else if (!tools.gifski) {
     runState.textContent = "Auto utilisera FFmpeg. gifski CLI absent.";
   }
@@ -1847,30 +1877,30 @@ function renderGifskiConfig(config = {}, tools = {}, message = "", tone = "") {
   realesrganConfigBadge.className = "";
 
   if (tools.gifski) {
-    gifskiConfigBadge.textContent = "gifski pret";
+    gifskiConfigBadge.textContent = "gifski prêt";
     gifskiConfigBadge.classList.add("ok");
   } else if (configuredPath) {
-    gifskiConfigBadge.textContent = "gifski a verifier";
+    gifskiConfigBadge.textContent = "gifski à vérifier";
     gifskiConfigBadge.classList.add("warn");
   } else {
     gifskiConfigBadge.textContent = "gifski absent";
   }
 
   if (tools.ytdlp) {
-    ytdlpConfigBadge.textContent = "yt-dlp pret";
+    ytdlpConfigBadge.textContent = "yt-dlp prêt";
     ytdlpConfigBadge.classList.add("ok");
   } else if (configuredYtdlpPath) {
-    ytdlpConfigBadge.textContent = "yt-dlp a verifier";
+    ytdlpConfigBadge.textContent = "yt-dlp à vérifier";
     ytdlpConfigBadge.classList.add("warn");
   } else {
     ytdlpConfigBadge.textContent = "yt-dlp absent";
   }
 
   if (tools.realesrgan) {
-    realesrganConfigBadge.textContent = "IA Anime prete";
+    realesrganConfigBadge.textContent = "IA Anime prête";
     realesrganConfigBadge.classList.add("ok");
   } else if (configuredRealesrganPath) {
-    realesrganConfigBadge.textContent = "IA a verifier";
+    realesrganConfigBadge.textContent = "IA à vérifier";
     realesrganConfigBadge.classList.add("warn");
   } else {
     realesrganConfigBadge.textContent = "IA absente";
@@ -1916,18 +1946,18 @@ async function updateYtdlp() {
   updateYtdlpButton.disabled = true;
   updateYtdlpButton.textContent = "Mise à jour...";
   ytdlpVersionText.className = "";
-  ytdlpVersionText.textContent = "Recherche de la derniere version de yt-dlp...";
+  ytdlpVersionText.textContent = "Recherche de la dernière version de yt-dlp...";
   try {
     const response = await fetch("/api/tools/ytdlp/update", { method: "POST" });
-    const payload = await readJsonResponse(response, "Mise a jour de yt-dlp impossible.");
-    if (!response.ok || !payload.ok) throw new Error(payload.error || "Mise a jour de yt-dlp impossible.");
+    const payload = await readJsonResponse(response, "Mise à jour de yt-dlp impossible.");
+    if (!response.ok || !payload.ok) throw new Error(payload.error || "Mise à jour de yt-dlp impossible.");
     const current = payload.after || payload.before;
     renderYtdlpInfo(current, payload.status === "updated"
-      ? `yt-dlp mis a jour : ${payload.before?.version || "?"} → ${current?.version || "?"}.`
-      : `yt-dlp est deja a jour (${current?.version || "?"}).`, "ok");
+      ? `yt-dlp mis à jour : ${payload.before?.version || "?"} → ${current?.version || "?"}.`
+      : `yt-dlp est déjà à jour (${current?.version || "?"}).`, "ok");
   } catch (error) {
     ytdlpVersionText.className = "error";
-    ytdlpVersionText.textContent = error.message || "Mise a jour de yt-dlp impossible.";
+    ytdlpVersionText.textContent = error.message || "Mise à jour de yt-dlp impossible.";
   } finally {
     updateYtdlpButton.textContent = "Mettre à jour yt-dlp";
     updateYtdlpButton.disabled = false;
@@ -1953,7 +1983,7 @@ async function saveGifskiConfig(pathValue) {
   clearYtdlpPathButton.disabled = true;
   clearRealesrganPathButton.disabled = true;
   gifskiConfigMessage.className = "";
-  gifskiConfigMessage.textContent = "Verification...";
+  gifskiConfigMessage.textContent = "Vérification...";
 
   try {
     const response = await fetch("/api/config", {
@@ -1965,20 +1995,20 @@ async function saveGifskiConfig(pathValue) {
         realesrganPath: realesrganPathInput.value
       })
     });
-    const payload = await readJsonResponse(response, "Configuration refusee.");
-    if (!response.ok) throw new Error(payload.error || "Configuration refusee.");
+    const payload = await readJsonResponse(response, "Configuration refusée.");
+    if (!response.ok) throw new Error(payload.error || "Configuration refusée.");
     renderToolStatus(payload.tools || {}, payload.appVersion);
     renderGifskiConfig(
       payload.config || {},
       payload.tools || {},
-      "Configuration enregistree.",
+      "Configuration enregistrée.",
       "ok"
     );
   } catch (error) {
-    gifskiConfigBadge.textContent = "Refuse";
+    gifskiConfigBadge.textContent = "Refusé";
     gifskiConfigBadge.className = "error";
     gifskiConfigMessage.className = "error";
-    gifskiConfigMessage.textContent = error.message || "Configuration refusee.";
+    gifskiConfigMessage.textContent = error.message || "Configuration refusée.";
     await loadStatus();
   } finally {
     saveGifskiPathButton.disabled = false;
@@ -2107,7 +2137,7 @@ function renderHistory(allItems) {
       const sideBySide = document.createElement("button");
       sideBySide.className = "history-preview";
       sideBySide.type = "button";
-      sideBySide.title = "Voir les versions cote a cote, image par image";
+      sideBySide.title = "Voir les versions côte à côte, image par image";
       sideBySide.textContent = "Côte à côte";
       sideBySide.addEventListener("click", () => openComparison(groupTitle.textContent, comparable));
       bar.append(groupButton, sideBySide);
@@ -2153,7 +2183,7 @@ function renderHistoryItem(item) {
     const badge = document.createElement("span");
     badge.className = `history-badge ${item.status === "complete" ? "ok" : item.status === "error" ? "error" : ""}`;
     badge.textContent = item.status === "complete"
-      ? "Pret"
+      ? "Prêt"
       : item.status === "error"
         ? (item.interrupted ? "Interrompue" : "Erreur")
         : item.status === "cancelled" ? "Annulée" : "En cours";
@@ -2205,7 +2235,7 @@ function renderHistoryItem(item) {
       const compare = document.createElement("button");
       compare.className = "history-preview";
       compare.type = "button";
-      compare.title = "Regenerer cette video avec chaque IA, le nom du moteur incruste";
+      compare.title = "Régénérer cette vidéo avec chaque IA, le nom du moteur incrusté";
       compare.textContent = "Comparer les IA";
       compare.addEventListener("click", () => compareHistoryItem(item));
       actions.appendChild(compare);
@@ -2338,7 +2368,7 @@ function loadVideoSource(source, label = "Aucune source") {
 
   if (palettePanel) palettePanel.hidden = false;
   resetPalette();
-  setPaletteStatus("Chargement video");
+  setPaletteStatus("Chargement vidéo");
   if (typeof source === "string") {
     videoPreview.src = source;
   } else {
@@ -2452,7 +2482,7 @@ function addFiles(files) {
   resultPanel.hidden = true;
   resultStats.innerHTML = "";
   attemptsEl.innerHTML = "";
-  setProgress(0, "Pret pour la conversion.", "En attente");
+  setProgress(0, "Prêt pour la conversion.", "En attente");
   markSteps("upload", false);
   if (!activeQueueId && nextItems[0]) {
     selectQueueItem(nextItems[0]);
@@ -2466,7 +2496,7 @@ function addFiles(files) {
 async function prepareTikTokSource(item) {
   updateQueueItem(item, {
     status: "loading",
-    detail: "Preparation de la video",
+    detail: "Préparation de la vidéo",
     progress: 5
   });
   if (activeQueueId === item.id) showQueuePreview(item);
@@ -2477,9 +2507,9 @@ async function prepareTikTokSource(item) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: item.url })
     });
-    const payload = await readJsonResponse(response, "Preparation TikTok impossible.");
+    const payload = await readJsonResponse(response, "Préparation TikTok impossible.");
     if (!response.ok || !payload.source) {
-      throw new Error(payload.error || "Preparation TikTok impossible.");
+      throw new Error(payload.error || "Préparation TikTok impossible.");
     }
 
     const source = payload.source;
@@ -2501,21 +2531,22 @@ async function prepareTikTokSource(item) {
       detail: `${source.inputName || "MP4"} - ${source.sizeMiB} MiB`,
       progress: 0
     });
-    setSourceMessage("TikTok pret pour la previsualisation.", "ok");
+    setSourceMessage("TikTok prêt pour la prévisualisation.", "ok");
     if (activeQueueId === item.id) selectQueueItem(item.id);
     if (item.inboxId) {
-      await fetch(`/api/inbox/${encodeURIComponent(item.inboxId)}`, { method: "DELETE" });
+      // Le retrait de la boîte d'entrée est secondaire : la source est déjà prête.
+      await fetch(`/api/inbox/${encodeURIComponent(item.inboxId)}`, { method: "DELETE" }).catch(() => {});
       item.inboxId = "";
       persistQueueState();
     }
   } catch (error) {
     updateQueueItem(item, {
       status: "source-error",
-      detail: error.message || "Erreur de preparation",
+      detail: error.message || "Erreur de préparation",
       progress: 100,
       error: error.message || "Erreur"
     });
-    setSourceMessage(error.message || "Erreur de preparation TikTok.", "error");
+    setSourceMessage(error.message || "Erreur de préparation TikTok.", "error");
     if (activeQueueId === item.id) showQueuePreview(item);
   } finally {
     updateButtonState();
@@ -2587,7 +2618,7 @@ function addTikTokUrl() {
     queueName: "TikTok",
     name: "TikTok",
     status: "loading",
-    detail: "Preparation de la video",
+    detail: "Préparation de la vidéo",
     progress: 0,
     downloadUrl: null,
     selected: null,
@@ -2598,11 +2629,11 @@ function addTikTokUrl() {
   queue.push(item);
   persistQueueState();
   tiktokUrlInput.value = "";
-  setSourceMessage("Preparation du TikTok...", "");
+  setSourceMessage("Préparation du TikTok...", "");
   resultPanel.hidden = true;
   resultStats.innerHTML = "";
   attemptsEl.innerHTML = "";
-  setProgress(0, "Pret pour la conversion.", "En attente");
+  setProgress(0, "Prêt pour la conversion.", "En attente");
   markSteps("upload", false);
   selectQueueItem(item);
   updateButtonState();
@@ -2719,7 +2750,7 @@ function renderQueue() {
   ].filter(Boolean);
   fileMeta.textContent = queue.length
     ? sourceBits.join(" - ")
-    : "Clips courts, idealement autour de 30 secondes";
+    : "Clips courts, idéalement autour de 30 secondes";
 
   queueTitle.textContent = `${queue.length} source${queue.length > 1 ? "s" : ""}`;
   const pending = queue.filter((item) => item.status === "pending").length;
@@ -2734,11 +2765,11 @@ function renderQueue() {
       pending ? `${pending} en attente` : null,
       running ? `${running} en cours` : null,
       retrying ? `${retrying} en relance` : null,
-      done ? `${done} termine${done > 1 ? "s" : ""}` : null,
-      loading ? `${loading} prepare${loading > 1 ? "s" : ""}` : null,
+      done ? `${done} terminé${done > 1 ? "s" : ""}` : null,
+      loading ? `${loading} préparé${loading > 1 ? "s" : ""}` : null,
       errors + sourceErrors ? `${errors + sourceErrors} erreur${errors + sourceErrors > 1 ? "s" : ""}` : null
     ].filter(Boolean).join(", ") + (queuePaused ? " · pause" : "")
-    : "Pret";
+    : "Prêt";
 
   for (const [index, item] of queue.entries()) {
     const row = document.createElement("div");
@@ -2881,10 +2912,10 @@ function renderQueue() {
 }
 
 function labelForStatus(status) {
-  if (status === "loading") return "Prepare";
+  if (status === "loading") return "Préparé";
   if (status === "running") return "En cours";
   if (status === "retrying") return "Relance";
-  if (status === "done") return "Pret";
+  if (status === "done") return "Prêt";
   if (status === "error" || status === "source-error") return "Erreur";
   return "Attente";
 }
@@ -2966,7 +2997,7 @@ tiktokUrlInput.addEventListener("keydown", (event) => {
 
 cleanupButton.addEventListener("click", async () => {
   if (isBusy) return;
-  const ok = window.confirm("Supprimer les conversions terminees de l'historique local ?");
+  const ok = await confirmAction("Supprimer les conversions terminées de l'historique local ?");
   if (!ok) return;
 
   cleanupButton.disabled = true;
@@ -2975,7 +3006,7 @@ cleanupButton.addEventListener("click", async () => {
     const response = await fetch("/api/jobs", { method: "DELETE" });
     const payload = await readJsonResponse(response, "Nettoyage impossible.");
     cleanupButton.textContent = "Nettoyer";
-    runState.textContent = `${payload.deleted || 0} conversion${payload.deleted > 1 ? "s" : ""} supprimee${payload.deleted > 1 ? "s" : ""} (${payload.freedMiB || 0} MiB)`;
+    runState.textContent = `${payload.deleted || 0} conversion${payload.deleted > 1 ? "s" : ""} supprimée${payload.deleted > 1 ? "s" : ""} (${payload.freedMiB || 0} MiB)`;
     await loadHistory();
   } catch {
     cleanupButton.textContent = "Nettoyer";
@@ -3034,7 +3065,7 @@ maxFps.addEventListener("input", () => {
 startTimeInput.addEventListener("input", () => {
   const start = Number(startTimeInput.value || 0);
   const rawEnd = endTimeInput.value === "" ? currentDuration : Number(endTimeInput.value);
-  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= start ? "La fin doit etre apres le debut." : "");
+  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= start ? "La fin doit être après le début." : "");
   syncTimelineFromInputs();
   seekPreview(getSelectionBounds().start);
   saveActiveItemSettings();
@@ -3043,7 +3074,7 @@ startTimeInput.addEventListener("input", () => {
 endTimeInput.addEventListener("input", () => {
   const start = Number(startTimeInput.value || 0);
   const rawEnd = endTimeInput.value === "" ? currentDuration : Number(endTimeInput.value);
-  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= start ? "La fin doit etre apres le debut." : "");
+  endTimeInput.setCustomValidity(Number.isFinite(rawEnd) && rawEnd <= start ? "La fin doit être après le début." : "");
   syncTimelineFromInputs();
   const bounds = getSelectionBounds();
   seekPreview(Math.max(bounds.start, bounds.end - 0.05));
@@ -3073,7 +3104,7 @@ timelineScrubber.addEventListener("input", () => {
 });
 
 muteButton.addEventListener("click", () => {
-  if (videoPreview.muted && !videoPreview.volume) videoPreview.volume = 0.5;
+  if (videoPreview.muted && !videoPreview.volume) videoPreview.volume = DEFAULT_PREVIEW_VOLUME;
   videoPreview.muted = !videoPreview.muted;
 });
 
@@ -3250,8 +3281,8 @@ function renderResultStats(job) {
   appendResultStat("FPS", selected.fps ? `${selected.fps}` : "n/a");
   appendResultStat("Moteur", engine);
   appendResultStat("Profil", detail);
-  if (selected.enhancement === "anime-ai") appendResultStat("Amelioration", aiModelLabel(selected.aiModel), "ok");
-  if (selected.enhancement === "clean") appendResultStat("Amelioration", "Nettoyage");
+  if (selected.enhancement === "anime-ai") appendResultStat("Amélioration", aiModelLabel(selected.aiModel), "ok");
+  if (selected.enhancement === "clean") appendResultStat("Amélioration", "Nettoyage");
 }
 
 function renderAttempts(attempts) {
@@ -3264,13 +3295,13 @@ function renderAttempts(attempts) {
     const engine = attempt.engine === "gifski" ? "gifski" : "FFmpeg";
     const prefix = attempt.reason?.endsWith("-up") ? "Polissage " : attempt.refined ? "Affinage " : "";
     const headline = attempt.failed
-      ? `${prefix}${engine} - echoue`
+      ? `${prefix}${engine} - échoué`
       : `${prefix}${attempt.ok ? "OK" : "Trop lourd"} - ${attempt.mib} MiB`;
     appendText(item, headline, "strong");
     item.appendChild(document.createElement("br"));
 
     const detail = attempt.engine === "gifski"
-      ? `${attempt.size}px, ${attempt.fps} FPS, qualite ${attempt.quality}`
+      ? `${attempt.size}px, ${attempt.fps} FPS, qualité ${attempt.quality}`
       : `${attempt.size}px, ${attempt.fps} FPS, ${attempt.colors} couleurs`;
     appendText(item, detail);
     item.appendChild(document.createElement("br"));
@@ -3320,7 +3351,7 @@ function createJob(formData, item, index, total) {
         resolve(payload.job);
         return;
       }
-      reject(new Error(payload.error || "Creation de la conversion impossible."));
+      reject(new Error(payload.error || "Création de la conversion impossible."));
     });
 
     xhr.addEventListener("error", () => {
@@ -3350,10 +3381,10 @@ function getJobSettings(item, batch = null, position = 1, total = 1) {
 }
 
 async function createUrlJob(item, index, total, batch = null) {
-  setProgress(2, `Preparation ${index}/${total} - lien TikTok`, "Source");
+  setProgress(2, `Préparation ${index}/${total} - lien TikTok`, "Source");
   markSteps("upload");
   updateQueueItem(item, {
-    detail: "Creation du job",
+    detail: "Création du job",
     progress: 2
   });
 
@@ -3365,18 +3396,18 @@ async function createUrlJob(item, index, total, batch = null) {
       fields: getJobSettings(item, batch, index, total)
     })
   });
-  const payload = await readJsonResponse(response, "Creation de la conversion TikTok impossible.");
+  const payload = await readJsonResponse(response, "Création de la conversion TikTok impossible.");
   if (!response.ok || !payload.job) {
-    throw new Error(payload.error || "Creation de la conversion TikTok impossible.");
+    throw new Error(payload.error || "Création de la conversion TikTok impossible.");
   }
   return payload.job;
 }
 
 async function createSourceJob(item, index, total, batch = null) {
-  setProgress(2, `Preparation ${index}/${total} - source TikTok`, "Source");
+  setProgress(2, `Préparation ${index}/${total} - source TikTok`, "Source");
   markSteps("upload");
   updateQueueItem(item, {
-    detail: "Creation du job",
+    detail: "Création du job",
     progress: 2
   });
 
@@ -3391,9 +3422,9 @@ async function createSourceJob(item, index, total, batch = null) {
       fields: getJobSettings(item, batch, index, total)
     })
   });
-  const payload = await readJsonResponse(response, "Creation de la conversion TikTok impossible.");
+  const payload = await readJsonResponse(response, "Création de la conversion TikTok impossible.");
   if (!response.ok || !payload.job) {
-    throw new Error(payload.error || "Creation de la conversion TikTok impossible.");
+    throw new Error(payload.error || "Création de la conversion TikTok impossible.");
   }
   return payload.job;
 }
@@ -3495,7 +3526,7 @@ async function waitForJob(jobId, item) {
 
 function renderJob(job) {
   const title = job.status === "complete"
-    ? "Termine"
+    ? "Terminé"
     : job.status === "error"
       ? "Erreur"
       : job.status === "cancelled"
@@ -3512,11 +3543,11 @@ function renderJob(job) {
     const isMp4 = selected.format === "mp4" && !isVideo;
     resultTitle.textContent = isVideo
       ? (job.ok ? `Vidéo ${selected.codecLabel} prête` : `Vidéo ${selected.codecLabel} au-dessus de la cible`)
-      : isMp4 ? "MP4 pour Luma pret" : job.ok ? "GIF pret" : "Meilleur essai disponible";
+      : isMp4 ? "MP4 pour Luma prêt" : job.ok ? "GIF prêt" : "Meilleur essai disponible";
     const engine = isVideo ? selected.codecLabel : isMp4 ? "H.264" : selected.engine === "gifski" ? "gifski" : "FFmpeg";
     const quality = isVideo
       ? (selected.bitrateKbps ? ` - ${selected.bitrateKbps} kb/s` : ` - CRF ${selected.crf}`) + (selected.audio ? " - son" : "")
-      : isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualite ${selected.quality}` : "";
+      : isMp4 ? ` - CRF ${selected.crf}` : selected.quality ? ` - qualité ${selected.quality}` : "";
     const enhancement = selected.enhancement === "anime-ai"
       ? ` - ${aiModelLabel(selected.aiModel)}`
       : selected.enhancement === "clean"
@@ -3588,7 +3619,7 @@ function applyCurrentModeToQueue() {
 async function convertQueueItem(item) {
   if (!item || isBusy || ["loading", "source-error", "running"].includes(item.status)) return;
   if (itemMissingAi(item)) {
-    runState.textContent = "Ce profil Luma demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
+    runState.textContent = "Ce profil Luma demande un moteur IA disponible. Vérifie-le dans Paramètres avancés.";
     return;
   }
   if (item.status === "done") {
@@ -3610,7 +3641,7 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
   saveActiveItemSettings();
   if (!runnableQueue.length) return;
   if (runnableQueue.some(itemMissingAi)) {
-    runState.textContent = "Un profil Luma de cette file demande un moteur IA disponible. Verifie-le dans Paramètres avancés.";
+    runState.textContent = "Un profil Luma de cette file demande un moteur IA disponible. Vérifie-le dans Paramètres avancés.";
     return;
   }
 
@@ -3643,7 +3674,7 @@ async function runQueueItems(runnableQueue, busyLabel = "File en cours...", batc
       }
       const retryLabel = retry
         ? `Relance automatique ${retry + 1}/${QUEUE_AUTO_RETRIES + 1}`
-        : "Preparation";
+        : "Préparation";
       updateQueueItem(item, {
         status: retry ? "retrying" : "running",
         detail: retryLabel,
@@ -3793,7 +3824,7 @@ async function compareUpscalers(base, settings) {
   renderQueue();
   await runQueueItems(items, "Comparaison des IA...", `${COMPARE_BATCH_PREFIX}${baseName}`);
   const done = items.filter((item) => item.status === "done");
-  runState.textContent = `Comparaison : ${done.length}/${items.length} versions dans l'historique, le nom du moteur en bas a gauche.`;
+  runState.textContent = `Comparaison : ${done.length}/${items.length} versions dans l'historique, le nom du moteur en bas à gauche.`;
   openComparison(`${COMPARE_BATCH_PREFIX}${baseName}`, done);
 }
 
@@ -3839,7 +3870,7 @@ function compareActiveItem() {
 
 async function compareHistoryItem(entry) {
   if (isBusy || !entry?.id) return;
-  runState.textContent = "Preparation de la source pour la comparaison...";
+  runState.textContent = "Préparation de la source pour la comparaison...";
   try {
     const response = await fetch(`/api/sources/job/${encodeURIComponent(entry.id)}`, { method: "POST" });
     const payload = await readJsonResponse(response, "Source de cette conversion indisponible.");
@@ -4133,10 +4164,12 @@ async function refreshLumaStatus() {
     lumaStatus.title = lumaAvailable
       ? `Luma ${luma.version || ""} joignable sur 127.0.0.1:43129`
       : "Luma n'est pas lancé : ouvre-le pour lui envoyer un résultat.";
+    return true;
   } catch {
     lumaAvailable = false;
     lumaStatus.classList.remove("online");
     lumaStatusText.textContent = "Luma : état inconnu";
+    return false;
   }
 }
 
@@ -4183,7 +4216,7 @@ async function addInboxFile(entry) {
       progress: 0
     });
     setSourceMessage(`« ${entry.name} » reçu depuis ${entry.origin === "luma" ? "Luma" : "un fichier local"}.`, "ok");
-    await fetch(`/api/inbox/${encodeURIComponent(entry.id)}`, { method: "DELETE" });
+    await fetch(`/api/inbox/${encodeURIComponent(entry.id)}`, { method: "DELETE" }).catch(() => {});
     item.inboxId = "";
     persistQueueState();
     if (activeQueueId === item.id) selectQueueItem(item.id);
@@ -4247,30 +4280,53 @@ async function revealHistoryJob(entry) {
   }
 }
 
+// Confirmation dans une boîte de dialogue de KGO (thème, clavier, focus) au
+// lieu de window.confirm, qui bloque la page et ignore le thème.
+function confirmAction(message, confirmLabel = "Supprimer") {
+  const dialog = document.getElementById("confirmDialog");
+  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(window.confirm(message));
+  document.getElementById("confirmDialogMessage").textContent = message;
+  document.getElementById("confirmDialogOk").textContent = confirmLabel;
+  dialog.returnValue = "";
+  dialog.showModal();
+  // Annuler a le focus : Entrée par réflexe ne supprime rien.
+  document.getElementById("confirmDialogCancel").focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+  });
+}
+
 async function deleteHistoryJob(item) {
-  if (!window.confirm(`Supprimer « ${getDisplayName(item)} » et ses fichiers ?`)) return;
-  const response = await fetch(`/api/jobs/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-  const payload = await readJsonResponse(response, "Suppression impossible.");
-  runState.textContent = response.ok
-    ? `Conversion supprimée · ${payload.freedMiB} MiB libérés.`
-    : payload.error || "Suppression impossible.";
+  if (!await confirmAction(`Supprimer « ${getDisplayName(item)} » et ses fichiers ?`)) return;
+  try {
+    const { response, payload } = await apiRequest(`/api/jobs/${encodeURIComponent(item.id)}`, { method: "DELETE", fallback: "Suppression impossible." });
+    runState.textContent = response.ok
+      ? `Conversion supprimée · ${payload.freedMiB} MiB libérés.`
+      : payload.error || "Suppression impossible.";
+  } catch (error) {
+    runState.textContent = error.message || "Suppression impossible.";
+    return;
+  }
   if (historyPreviewJobId === item.id) closeHistoryPreview();
   await loadHistory();
   loadStorage();
 }
 
 cleanupSourcesButton?.addEventListener("click", async () => {
-  if (!window.confirm("Supprimer les sources téléchargées ou reçues depuis plus de 7 jours ? Celles de la file actuelle sont gardées.")) return;
+  if (!await confirmAction("Supprimer les sources téléchargées ou reçues depuis plus de 7 jours ? Celles de la file actuelle sont gardées.")) return;
   const keep = queue.map((item) => item.sourceId).filter(Boolean);
-  const response = await fetch("/api/sources/cleanup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ olderThanDays: 7, keep })
-  });
-  const payload = await readJsonResponse(response, "Nettoyage impossible.");
-  runState.textContent = response.ok
-    ? `${payload.deleted} source${payload.deleted > 1 ? "s" : ""} supprimée${payload.deleted > 1 ? "s" : ""} · ${payload.freedMiB} MiB libérés.`
-    : payload.error || "Nettoyage impossible.";
+  try {
+    const { response, payload } = await apiRequest("/api/sources/cleanup", {
+      method: "POST",
+      json: { olderThanDays: 7, keep },
+      fallback: "Nettoyage impossible."
+    });
+    runState.textContent = response.ok
+      ? `${payload.deleted} source${payload.deleted > 1 ? "s" : ""} supprimée${payload.deleted > 1 ? "s" : ""} · ${payload.freedMiB} MiB libérés.`
+      : payload.error || "Nettoyage impossible.";
+  } catch (error) {
+    runState.textContent = error.message || "Nettoyage impossible.";
+  }
   loadStorage();
 });
 
@@ -4368,7 +4424,7 @@ function applyCustomProfile(name) {
 function renderWatch(watch) {
   if (!watch) return;
   if (document.activeElement !== watchFolderInput) watchFolderInput.value = watch.folder || "";
-  watchBadge.textContent = watch.enabled ? (watch.processing ? `Conversion : ${watch.processing}` : "Surveille") : "Arrêté";
+  watchBadge.textContent = watch.enabled ? (watch.processing ? `Conversion : ${watch.processing}` : "Surveillé") : "Arrêté";
   watchBadge.className = `pill ${watch.enabled ? "ok" : ""}`;
   watchStopButton.disabled = !watch.enabled;
   watchEvents.innerHTML = "";
@@ -4381,7 +4437,7 @@ function renderWatch(watch) {
 }
 
 async function loadWatch() {
-  if (!watchBadge) return;
+  if (!watchBadge) return true;
   try {
     const response = await fetch("/api/watch", { cache: "no-store" });
     const payload = await readJsonResponse(response, "Dossier surveillé indisponible.");
@@ -4391,8 +4447,10 @@ async function loadWatch() {
       await loadHistory();
       loadStorage();
     }
+    return true;
   } catch {
     watchBadge.textContent = "Indisponible";
+    return false;
   }
 }
 
@@ -4400,12 +4458,19 @@ async function saveWatch(enabled) {
   watchMessage.textContent = "";
   const settings = getInheritableEditorSettings();
   delete settings.profile;
-  const response = await fetch("/api/watch", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ enabled, folder: watchFolderInput.value.trim(), fields: enabled ? settings : undefined })
-  });
-  const payload = await readJsonResponse(response, "Réglage impossible.");
+  let response;
+  let payload;
+  try {
+    ({ response, payload } = await apiRequest("/api/watch", {
+      method: "POST",
+      json: { enabled, folder: watchFolderInput.value.trim(), fields: enabled ? settings : undefined },
+      fallback: "Réglage impossible."
+    }));
+  } catch (error) {
+    watchMessage.textContent = error.message || "Réglage impossible.";
+    watchMessage.className = "error";
+    return;
+  }
   if (!response.ok) {
     watchMessage.textContent = payload.error || "Réglage impossible.";
     watchMessage.className = "error";
@@ -4605,8 +4670,45 @@ renderChimePrefs();
 renderCustomProfiles();
 updateStudioUi();
 updateFormatUi();
-refreshLumaStatus();
-setInterval(refreshLumaStatus, 10000);
+// Rafraîchissement régulier : en pause quand l'onglet est caché (relancé dès
+// qu'il revient), jamais deux requêtes à la fois, et une attente qui double
+// (jusqu'à une minute) tant que le serveur ne répond pas.
+function startPolling(refresh, intervalMs) {
+  let timer = null;
+  let running = false;
+  let failures = 0;
+  async function tick() {
+    timer = null;
+    if (document.hidden || running) return;
+    running = true;
+    try {
+      failures = (await refresh()) === false ? failures + 1 : 0;
+    } catch {
+      failures += 1;
+    } finally {
+      running = false;
+    }
+    schedule();
+  }
+  function schedule() {
+    if (timer || document.hidden) return;
+    timer = setTimeout(tick, Math.min(intervalMs * 2 ** Math.min(failures, 6), 60000));
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    tick();
+  });
+  tick();
+}
+
+// Filet de sécurité : une erreur oubliée s'affiche au lieu de passer inaperçue.
+window.addEventListener("unhandledrejection", (event) => {
+  const message = event.reason?.message;
+  if (message && runState) runState.textContent = message;
+});
+
+startPolling(refreshLumaStatus, 10000);
 loadStorage();
-loadWatch();
-setInterval(() => { if (!document.hidden) loadWatch(); }, 6000);
+startPolling(loadWatch, 6000);

@@ -16,7 +16,7 @@ function currentSignal() {
 }
 
 function cancelledError() {
-  const error = new Error("Conversion annulee.");
+  const error = new Error("Conversion annulée.");
   error.cancelled = true;
   return error;
 }

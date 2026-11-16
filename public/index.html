@@ -21,7 +21,7 @@
             <div class="spec-row">
               <span>640 x 640</span>
               <span>Affinage FPS</span>
-              <span>32 a 300 MiB</span>
+              <span>32 à 300 MiB</span>
             </div>
           </div>
           <div class="topbar-side">
@@ -30,7 +30,7 @@
               <span id="lumaStatusText">Luma : vérification</span>
             </div>
             <div class="status-pills" id="toolStatus" aria-live="polite">
-              <span class="pill pending">Verification</span>
+              <span class="pill pending">Vérification</span>
             </div>
             <fieldset class="theme-panel" aria-label="Mode visuel">
               <legend>Mode visuel</legend>
@@ -88,18 +88,18 @@
             <label class="dropzone" id="dropzone">
               <input id="videoFile" name="video" type="file" accept="video/*,.mkv,.avi,.gif" multiple>
               <span class="drop-glyph" aria-hidden="true"></span>
-              <span class="drop-title">Deposer des videos</span>
-              <span class="drop-meta" id="fileMeta">Clips courts, idealement autour de 30 secondes</span>
+              <span class="drop-title">Déposer des vidéos</span>
+              <span class="drop-meta" id="fileMeta">Clips courts, idéalement autour de 30 secondes</span>
             </label>
 
             <section class="queue-panel" id="queuePanel" hidden>
               <div class="queue-head">
                 <div>
                   <p class="eyebrow">File</p>
-                  <h2 id="queueTitle">0 video</h2>
+                  <h2 id="queueTitle">0 vidéo</h2>
                 </div>
                 <div class="queue-head-actions">
-                  <span id="queueSummary">Pret</span>
+                  <span id="queueSummary">Prêt</span>
                   <button class="ghost-button queue-pause-button" id="pauseQueueButton" type="button" disabled>
                     Pause
                   </button>
@@ -400,11 +400,11 @@
               </fieldset>
 
               <fieldset>
-                <legend>Priorite</legend>
+                <legend>Priorité</legend>
                 <div class="segmented three">
                   <label>
                     <input type="radio" name="priority" value="quality" checked>
-                    <span>Qualite</span>
+                    <span>Qualité</span>
                   </label>
                   <label>
                     <input type="radio" name="priority" value="smooth">
@@ -450,7 +450,7 @@
               </fieldset>
 
               <fieldset class="enhancement-fieldset">
-                <legend>Amelioration</legend>
+                <legend>Amélioration</legend>
                 <div class="segmented three">
                   <label>
                     <input type="radio" name="enhancement" value="off" checked>
@@ -478,7 +478,7 @@
                   <span>Fluidifier (RIFE)</span>
                 </label>
                 <p class="enhancement-hint" id="interpolationHint" hidden>RIFE invente les images entre deux dessins proches, jusqu'aux FPS max. Les poses et les changements de plan restent nets ; le son est retiré.</p>
-                <p class="enhancement-hint" id="enhancementHint">Aucun traitement supplementaire.</p>
+                <p class="enhancement-hint" id="enhancementHint">Aucun traitement supplémentaire.</p>
                 <a class="enhancement-hint" href="/ai-comparison/index.html" target="_blank" rel="noopener">Voir les essais comparatifs des moteurs</a>
               </fieldset>
 
@@ -585,7 +585,7 @@
 
               <div class="advanced-grid">
                 <label class="number-field">
-                  <span>Debut</span>
+                  <span>Début</span>
                   <input id="startTime" name="startTime" type="number" min="0" step="0.1" placeholder="0.0">
                 </label>
                 <label class="number-field">
@@ -614,7 +614,7 @@
               </div>
 
               <div class="estimate-panel" id="estimatePanel">
-                Selectionne une video pour obtenir une estimation.
+                Sélectionne une vidéo pour obtenir une estimation.
               </div>
             </section>
               </div>
@@ -639,10 +639,10 @@
 
             <div class="actions">
               <button class="primary-button" id="convertButton" type="submit" disabled>
-                Generer le GIF
+                Générer le GIF
               </button>
               <button class="secondary-button" id="compareButton" type="button" disabled
-                title="Genere la video active avec chaque IA disponible, le nom du moteur incruste en bas a gauche">
+                title="Génère la vidéo active avec chaque IA disponible, le nom du moteur incrusté en bas à gauche">
                 Comparer les IA
               </button>
               <div class="run-state" id="runState" role="status" aria-live="polite"></div>
@@ -653,7 +653,7 @@
             <div class="device-preview">
               <div class="screen-ring">
                 <video id="videoPreview" loop playsinline hidden></video>
-                <img id="gifPreview" alt="Apercu du GIF genere" hidden>
+                <img id="gifPreview" alt="Aperçu du GIF généré" hidden>
                 <video id="mp4Preview" loop muted playsinline hidden></video>
                 <canvas id="krakenCanvas" width="640" height="640" hidden></canvas>
                 <div class="screen-placeholder" id="screenPlaceholder">
@@ -661,8 +661,8 @@
                 </div>
               </div>
               <div class="preview-switch" id="previewSwitch" hidden>
-                <button class="preview-button active" type="button" data-preview-mode="source">Source</button>
-                <button class="preview-button" type="button" data-preview-mode="gif">GIF</button>
+                <button class="preview-button active" type="button" data-preview-mode="source" aria-pressed="true">Source</button>
+                <button class="preview-button" type="button" data-preview-mode="gif" aria-pressed="false">GIF</button>
               </div>
               <div class="preview-source" id="previewSourceLabel">Aucune source</div>
               <div class="cadence-label" id="cadenceLabel" hidden></div>
@@ -683,7 +683,7 @@
                 <div class="selection-timeline" id="selectionTimeline">
                   <span class="selection-window" id="timelineSelection"></span>
                   <span class="selection-playhead" id="timelinePlayhead"></span>
-                  <input class="timeline-handle timeline-start" id="timelineStart" type="range" min="0" max="1" step="0.1" value="0" aria-label="Debut de l'extrait">
+                  <input class="timeline-handle timeline-start" id="timelineStart" type="range" min="0" max="1" step="0.1" value="0" aria-label="Début de l'extrait">
                   <input class="timeline-handle timeline-end" id="timelineEnd" type="range" min="0" max="1" step="0.1" value="1" aria-label="Fin de l'extrait">
                 </div>
 
@@ -696,9 +696,9 @@
                   <button class="transport-icon" id="muteButton" type="button" title="Couper le son" aria-label="Muet" aria-pressed="false">
                     <span id="muteIcon" aria-hidden="true">&#128266;</span>
                   </button>
-                  <button class="mark-button" id="markStartButton" type="button">Debut ici</button>
+                  <button class="mark-button" id="markStartButton" type="button">Début ici</button>
                   <button class="mark-button" id="markEndButton" type="button">Fin ici</button>
-                  <button class="transport-icon" id="jumpStartButton" type="button" title="Revenir au debut de l'extrait" aria-label="Revenir au debut">
+                  <button class="transport-icon" id="jumpStartButton" type="button" title="Revenir au début de l'extrait" aria-label="Revenir au début">
                     <span aria-hidden="true">|&lt;</span>
                   </button>
                 </div>
@@ -714,10 +714,10 @@
               <section class="palette-panel" id="palettePanel" hidden>
                 <div class="palette-head">
                   <div>
-                    <span>Palette video</span>
+                    <span>Palette vidéo</span>
                     <strong id="paletteStatus">En attente</strong>
                   </div>
-                  <button class="palette-mini-button" id="paletteResetButton" type="button">Theme</button>
+                  <button class="palette-mini-button" id="paletteResetButton" type="button">Thème</button>
                 </div>
                 <div class="palette-swatches" id="paletteSwatches" aria-label="Couleurs extraites"></div>
                 <div class="palette-actions">
@@ -741,7 +741,7 @@
               <div class="meter" aria-hidden="true">
                 <span id="progressBar"></span>
               </div>
-              <p class="progress-message" id="progressMessage">Selectionne une video pour commencer.</p>
+              <p class="progress-message" id="progressMessage">Sélectionne une vidéo pour commencer.</p>
 
               <ol class="progress-steps" id="progressSteps">
                 <li data-step="upload">Import</li>
@@ -758,8 +758,8 @@
 
         <section class="result-panel" id="resultPanel" hidden>
           <div>
-            <p class="eyebrow">Resultat</p>
-            <h2 id="resultTitle">GIF pret</h2>
+            <p class="eyebrow">Résultat</p>
+            <h2 id="resultTitle">GIF prêt</h2>
             <p id="resultMeta"></p>
           </div>
           <div class="result-stats" id="resultStats"></div>
@@ -773,7 +773,7 @@
             <button class="luma-button" id="addToLumaButton" type="button" hidden>Ajouter à Luma</button>
             <button class="luma-button" id="sceneToLumaButton" type="button" hidden>Scène assortie</button>
             <button class="luma-button" id="showOnKrakenButton" type="button" hidden>Afficher sur le Kraken</button>
-            <a class="download-button" id="downloadLink" href="#" download>Telecharger</a>
+            <a class="download-button" id="downloadLink" href="#" download>Télécharger</a>
           </div>
         </section>
 
@@ -781,7 +781,7 @@
           <div class="history-head">
             <div>
               <p class="eyebrow">Historique</p>
-              <h2 id="historyTitle">Conversions recentes</h2>
+              <h2 id="historyTitle">Conversions récentes</h2>
             </div>
             <div class="history-tools">
               <input id="historySearch" type="search" placeholder="Rechercher" aria-label="Rechercher dans l'historique">
@@ -802,6 +802,15 @@
         </section>
       </section>
     </main>
+    <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmDialogMessage">
+      <form method="dialog">
+        <p id="confirmDialogMessage"></p>
+        <div class="confirm-dialog-actions">
+          <button class="ghost-button" id="confirmDialogCancel" type="submit" value="cancel">Annuler</button>
+          <button class="secondary-button confirm-dialog-ok" id="confirmDialogOk" type="submit" value="ok">Supprimer</button>
+        </div>
+      </form>
+    </dialog>
     <script src="/profiles.js"></script>
     <script src="/studio.js"></script>
     <script src="/compare.js"></script>

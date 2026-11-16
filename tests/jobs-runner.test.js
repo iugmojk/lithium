@@ -212,10 +212,13 @@ test('conversions run one at a time and a waiting or running one can be cancelle
     ));
 
     // Les fichiers sont copiés avant la mise en file : attendre les trois.
+    // ... puis leur mise en file (sous charge, la fiche existe un instant avant).
     let waiting = [];
-    for (let i = 0; i < 100 && waiting.length < 3; i += 1) {
+    const enqueued = () => waiting.length === 3
+      && waiting.filter((job) => job.status === 'queued').every((job) => /^En attente/.test(job.message || ''));
+    for (let i = 0; i < 250 && !enqueued(); i += 1) {
       waiting = [...server.jobs.values()].filter((job) => job.batchName === 'Essai');
-      if (waiting.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (!enqueued()) await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.equal(waiting.length, 3);
     const running = waiting.filter((job) => job.status === 'running');

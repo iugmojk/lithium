@@ -195,7 +195,7 @@ subtests.push(['new studio and video fields travel from the queue to the encoder
   assert.equal(options.speed, '2');
   assert.equal(options.loopMode, 'pingpong');
   assert.equal(options.evil, undefined);
-  assert.equal(server.resultMessage({ selected: { codecLabel: 'VP9' }, ok: true }), 'Video VP9 prete.');
+  assert.equal(server.resultMessage({ selected: { codecLabel: 'VP9' }, ok: true }), 'Vidéo VP9 prête.');
 }]);
 
 subtests.push(['a send left pending while Luma was closed leaves once Luma answers', async () => {

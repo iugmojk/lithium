@@ -28,7 +28,7 @@ function getWorkerStatus(model) {
       await fs.access(script);
       return await new Promise(resolve => {
         execFile(pythonPath, ['-B', script, '--check'], { windowsHide: true, timeout: 60000 }, (err, stdout) => {
-          if (err) return resolve({ ready: false, error: `${label} indisponible : runtime CUDA ou poids a verifier.` });
+          if (err) return resolve({ ready: false, error: `${label} indisponible : runtime CUDA ou poids à vérifier.` });
           try {
             const info = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
             resolve({ ready: info.ok === true, gpu: info.gpu });
@@ -62,7 +62,7 @@ function progressParser(onProgress, label = 'APISR') {
       try {
         const event = JSON.parse(line);
         if (event.event === 'build') {
-          onProgress({ stage: 'enhance', progress: 5, message: `${label} : preparation du moteur TensorRT (une seule fois)` });
+          onProgress({ stage: 'enhance', progress: 5, message: `${label} : préparation du moteur TensorRT (une seule fois)` });
         } else if (event.event === 'progress' && event.total > 0 && event.completed >= 0) {
           const percent = Math.min(100, Math.round(100 * event.completed / event.total));
           onProgress({ stage: 'enhance', progress: Math.min(30, 5 + Math.round(percent * .25)),
