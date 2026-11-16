@@ -875,14 +875,18 @@ function buildNativeAnimeFilter(options, fps) {
   return filters.join(",");
 }
 
-async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress) {
-  const aiModel = aiWorker.normalizeAiModel(options.aiModel);
+// Moteur IA Anime demandé mais absent : erreur avant de toucher au disque.
+function assertAnimeModelAvailable(aiModel, tools) {
   if (aiModel === "apisr" && !tools.apisr) throw new Error("APISR CUDA est indisponible. Vérifie tools/ai-runtime.");
   if (aiModel === "anisd" && !tools.anisd) throw new Error("AniSD TensorRT est indisponible. Vérifie tools/anisd et tools/ai-runtime.");
   if (aiModel === "realesrgan" && (!tools.realesrgan || !tools.realesrganPath)) {
     throw new Error("Real-ESRGAN est requis pour le mode IA Anime.");
   }
+}
 
+// Dossier de travail de l'IA Anime, vidé puis recréé : images extraites
+// (input), images reconstruites (output) et source assemblée.
+async function createAnimeWorkspace(jobDir) {
   const workDir = path.join(jobDir, "enhancement");
   const inputFramesDir = path.join(workDir, "input");
   const outputFramesDir = path.join(workDir, "output");
@@ -890,134 +894,182 @@ async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onP
   await fs.rm(workDir, { recursive: true, force: true });
   await fs.mkdir(inputFramesDir, { recursive: true });
   await fs.mkdir(outputFramesDir, { recursive: true });
+  return {
+    workDir,
+    inputFramesDir,
+    outputFramesDir,
+    enhancedPath,
+    framePattern: path.join(inputFramesDir, "frame-%08d.png"),
+    enhancedPattern: path.join(outputFramesDir, "frame-%08d.png")
+  };
+}
 
+// Cadence de travail : celle de la source, bornée entre 10 et le FPS max (60 au plus).
+async function getAnimeProcessingFps(tools, inputPath, options) {
   const sourceFps = await getSourceFps(tools.ffprobePath, inputPath);
   const maxFps = Math.max(10, Math.min(Number(options.maxFps || 60), 60));
   const processingFps = Math.max(10, Math.min(maxFps, sourceFps || maxFps));
-  const roundedFps = Number(processingFps.toFixed(3));
-  const framePattern = path.join(inputFramesDir, "frame-%08d.png");
-  const enhancedPattern = path.join(outputFramesDir, "frame-%08d.png");
+  return Number(processingFps.toFixed(3));
+}
+
+async function listPngFrames(dir) {
+  return (await fs.readdir(dir)).filter((name) => name.endsWith(".png"));
+}
+
+// Étape 1 : extraction des images en pixels natifs (recadrage compris).
+async function extractAnimeFrames(tools, inputPath, options, workspace, roundedFps, extractionFilter, onProgress) {
+  onProgress({
+    stage: "enhance",
+    progress: 4,
+    message: `Préparation des images pour l'IA Anime à ${roundedFps} FPS`
+  });
+
+  await runTool(tools.ffmpegPath, [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    "-y",
+    ...getFfmpegInputArgs(options),
+    ...FFMPEG_TOLERANT_ARGS,
+    "-i",
+    inputPath,
+    "-vf",
+    extractionFilter,
+    workspace.framePattern
+  ]);
+
+  const inputFrames = await listPngFrames(workspace.inputFramesDir);
+  if (!inputFrames.length) throw new Error("Aucune image n'a pu être extraite pour l'IA.");
+  return inputFrames;
+}
+
+function runRealesrganUpscale(tools, workspace, frameCount, onProgress) {
+  const modelDir = path.join(path.dirname(tools.realesrganPath), "models");
+  let lastReportedPercent = -10;
+  return runTool(tools.realesrganPath, [
+    "-i",
+    workspace.inputFramesDir,
+    "-o",
+    workspace.outputFramesDir,
+    "-n",
+    "realesr-animevideov3",
+    "-s",
+    "2",
+    "-m",
+    modelDir,
+    "-j",
+    "4:2:4",
+    "-f",
+    "png"
+  ], {
+    cwd: path.dirname(tools.realesrganPath),
+    onStderr: (text) => {
+      const matches = [...String(text).matchAll(/(\d+(?:\.\d+)?)%/g)];
+      const percent = matches.length ? Math.floor(Number(matches[matches.length - 1][1])) : null;
+      if (percent === null || percent < lastReportedPercent + 5) return;
+      lastReportedPercent = percent;
+      onProgress({
+        stage: "enhance",
+        progress: Math.min(30, 5 + Math.round(percent * 0.25)),
+        message: `IA Anime: ${percent}% de ${frameCount} images`
+      });
+    }
+  });
+}
+
+// Étape 2 : passage IA (APISR, AniSD ou Real-ESRGAN), puis contrôle que chaque
+// image extraite a sa version reconstruite.
+async function upscaleAnimeFrames(aiModel, tools, workspace, inputFrames, onProgress) {
+  onProgress({
+    stage: "enhance",
+    progress: 5,
+    message: `IA Anime: reconstruction de ${inputFrames.length} images`
+  });
+
+  const { inputFramesDir, outputFramesDir } = workspace;
+  if (aiModel === "apisr") {
+    await runTool(aiWorker.pythonPath, ["-B", aiWorker.scriptPath, "--input", inputFramesDir, "--output", outputFramesDir, "--batch", "2"], { onStdout: aiWorker.progressParser(onProgress) });
+  } else if (aiModel === "anisd") {
+    await runTool(aiWorker.pythonPath, ["-B", aiWorker.anisdScriptPath, "--input", inputFramesDir, "--output", outputFramesDir], { onStdout: aiWorker.progressParser(onProgress, "AniSD") });
+  } else {
+    await runRealesrganUpscale(tools, workspace, inputFrames.length, onProgress);
+  }
+
+  const outputFrames = await listPngFrames(outputFramesDir);
+  if (outputFrames.length !== inputFrames.length || inputFrames.some(name => !outputFrames.includes(name))) {
+    throw new Error(`L'IA a produit ${outputFrames.length}/${inputFrames.length} images.`);
+  }
+}
+
+// Étape 3 : réassemblage des images reconstruites en source FFV1 sans perte,
+// au format carré de l'écran.
+async function assembleAnimeSource(tools, workspace, roundedFps, options, onProgress) {
+  onProgress({
+    stage: "enhance",
+    progress: 31,
+    message: "Assemblage de la source améliorée"
+  });
+
+  await runTool(tools.ffmpegPath, [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    "-y",
+    "-framerate",
+    String(roundedFps),
+    "-i",
+    workspace.enhancedPattern,
+    "-vf",
+    buildVideoFilter({ fps: roundedFps, size: DEFAULT_SIZE,
+      fitMode: options.fitMode === "contain" ? "contain" : "cover",
+      crop: { zoom: 1, x: 0, y: 0 } }),
+    "-an",
+    "-c:v",
+    "ffv1",
+    "-level",
+    "3",
+    "-pix_fmt",
+    "gbrp",
+    workspace.enhancedPath
+  ]);
+}
+
+// La source assemblée porte déjà le découpage, le recadrage et le cadrage :
+// les réglages correspondants sont remis à zéro pour la suite.
+function animeEnhancedOptions(options) {
+  return {
+    ...options,
+    startTime: "",
+    endTime: "",
+    cropZoom: "1",
+    cropX: "0",
+    cropY: "0",
+    fitMode: "cover",
+    enhancement: "off"
+  };
+}
+
+async function prepareAnimeEnhancedSource(tools, inputPath, jobDir, options, onProgress) {
+  const aiModel = aiWorker.normalizeAiModel(options.aiModel);
+  assertAnimeModelAvailable(aiModel, tools);
+
+  const workspace = await createAnimeWorkspace(jobDir);
+  const roundedFps = await getAnimeProcessingFps(tools, inputPath, options);
   const extractionFilter = buildNativeAnimeFilter(options, roundedFps);
 
   try {
-    onProgress({
-      stage: "enhance",
-      progress: 4,
-      message: `Préparation des images pour l'IA Anime à ${roundedFps} FPS`
-    });
+    const inputFrames = await extractAnimeFrames(tools, inputPath, options, workspace, roundedFps, extractionFilter, onProgress);
+    await upscaleAnimeFrames(aiModel, tools, workspace, inputFrames, onProgress);
+    await assembleAnimeSource(tools, workspace, roundedFps, options, onProgress);
 
-    await runTool(tools.ffmpegPath, [
-      "-hide_banner",
-      "-loglevel",
-      "warning",
-      "-y",
-      ...getFfmpegInputArgs(options),
-      ...FFMPEG_TOLERANT_ARGS,
-      "-i",
-      inputPath,
-      "-vf",
-      extractionFilter,
-      framePattern
-    ]);
-
-    const inputFrames = (await fs.readdir(inputFramesDir)).filter((name) => name.endsWith(".png"));
-    if (!inputFrames.length) throw new Error("Aucune image n'a pu être extraite pour l'IA.");
-
-    onProgress({
-      stage: "enhance",
-      progress: 5,
-      message: `IA Anime: reconstruction de ${inputFrames.length} images`
-    });
-
-    if (aiModel === "apisr") {
-      await runTool(aiWorker.pythonPath, ["-B", aiWorker.scriptPath, "--input", inputFramesDir, "--output", outputFramesDir, "--batch", "2"], { onStdout: aiWorker.progressParser(onProgress) });
-    } else if (aiModel === "anisd") {
-      await runTool(aiWorker.pythonPath, ["-B", aiWorker.anisdScriptPath, "--input", inputFramesDir, "--output", outputFramesDir], { onStdout: aiWorker.progressParser(onProgress, "AniSD") });
-    } else {
-    const modelDir = path.join(path.dirname(tools.realesrganPath), "models");
-    let lastReportedPercent = -10;
-    await runTool(tools.realesrganPath, [
-      "-i",
-      inputFramesDir,
-      "-o",
-      outputFramesDir,
-      "-n",
-      "realesr-animevideov3",
-      "-s",
-      "2",
-      "-m",
-      modelDir,
-      "-j",
-      "4:2:4",
-      "-f",
-      "png"
-    ], {
-      cwd: path.dirname(tools.realesrganPath),
-      onStderr: (text) => {
-        const matches = [...String(text).matchAll(/(\d+(?:\.\d+)?)%/g)];
-        const percent = matches.length ? Math.floor(Number(matches[matches.length - 1][1])) : null;
-        if (percent === null || percent < lastReportedPercent + 5) return;
-        lastReportedPercent = percent;
-        onProgress({
-          stage: "enhance",
-          progress: Math.min(30, 5 + Math.round(percent * 0.25)),
-          message: `IA Anime: ${percent}% de ${inputFrames.length} images`
-        });
-      }
-    });
-
-    }
-    const outputFrames = (await fs.readdir(outputFramesDir)).filter((name) => name.endsWith(".png"));
-    if (outputFrames.length !== inputFrames.length || inputFrames.some(name => !outputFrames.includes(name))) {
-      throw new Error(`L'IA a produit ${outputFrames.length}/${inputFrames.length} images.`);
-    }
-
-    onProgress({
-      stage: "enhance",
-      progress: 31,
-      message: "Assemblage de la source améliorée"
-    });
-
-    await runTool(tools.ffmpegPath, [
-      "-hide_banner",
-      "-loglevel",
-      "warning",
-      "-y",
-      "-framerate",
-      String(roundedFps),
-      "-i",
-      enhancedPattern,
-      "-vf",
-      buildVideoFilter({ fps: roundedFps, size: DEFAULT_SIZE,
-        fitMode: options.fitMode === "contain" ? "contain" : "cover",
-        crop: { zoom: 1, x: 0, y: 0 } }),
-      "-an",
-      "-c:v",
-      "ffv1",
-      "-level",
-      "3",
-      "-pix_fmt",
-      "gbrp",
-      enhancedPath
-    ]);
-
-    await fs.rm(inputFramesDir, { recursive: true, force: true });
-    await fs.rm(outputFramesDir, { recursive: true, force: true });
+    await fs.rm(workspace.inputFramesDir, { recursive: true, force: true });
+    await fs.rm(workspace.outputFramesDir, { recursive: true, force: true });
     return {
-      inputPath: enhancedPath,
-      options: {
-        ...options,
-        startTime: "",
-        endTime: "",
-        cropZoom: "1",
-        cropX: "0",
-        cropY: "0",
-        fitMode: "cover",
-        enhancement: "off"
-      }
+      inputPath: workspace.enhancedPath,
+      options: animeEnhancedOptions(options)
     };
   } catch (error) {
-    await fs.rm(workDir, { recursive: true, force: true });
+    await fs.rm(workspace.workDir, { recursive: true, force: true });
     if (error.cancelled) throw error;
     throw new Error(`Amélioration IA Anime impossible: ${compactError(error)}`);
   }
