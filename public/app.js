@@ -2271,7 +2271,7 @@ function renderHistoryItem(item) {
       remove.type = "button";
       remove.title = "Supprimer cette conversion et ses fichiers";
       remove.setAttribute("aria-label", "Supprimer cette conversion");
-      remove.textContent = "×";
+      remove.append(createIcon("x"));
       remove.addEventListener("click", () => deleteHistoryJob(item));
       actions.appendChild(remove);
     }
@@ -2908,8 +2908,9 @@ function renderQueue() {
     const removeButton = document.createElement("button");
     removeButton.className = "queue-action";
     removeButton.type = "button";
-    removeButton.textContent = "×";
+    removeButton.append(createIcon("x"));
     removeButton.title = "Retirer";
+    removeButton.setAttribute("aria-label", removeButton.title);
     removeButton.disabled = isBusy;
     removeButton.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -4390,7 +4391,7 @@ function renderCustomProfiles() {
     remove.className = "custom-profile-remove";
     remove.title = `Supprimer le profil « ${profile.name} »`;
     remove.setAttribute("aria-label", remove.title);
-    remove.textContent = "×";
+    remove.append(createIcon("x"));
     remove.addEventListener("click", () => {
       writeCustomProfiles(readCustomProfiles().filter((item) => item.id !== profile.id));
       if (activeProfileName === `custom:${profile.id}`) clearActiveProfile();

@@ -197,7 +197,10 @@
         this.modeButtons[mode] = button;
         modes.appendChild(button);
       }
-      const close = el("button", "compare-close", "×");
+      const close = el("button", "compare-close");
+      const closeIcon = el("span", "icon icon-x");
+      closeIcon.setAttribute("aria-hidden", "true");
+      close.appendChild(closeIcon);
       close.type = "button";
       close.setAttribute("aria-label", "Fermer le comparateur");
       close.addEventListener("click", () => dialog.close());

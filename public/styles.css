@@ -3218,6 +3218,7 @@ legend,
 .icon-minus { --icon: url("icons/tabler/minus.svg"); }
 .icon-volume { --icon: url("icons/tabler/volume.svg"); }
 .icon-volume-off { --icon: url("icons/tabler/volume-off.svg"); }
+.icon-x { --icon: url("icons/tabler/x.svg"); }
 
 .queue-action .icon,
 .history-group-chevron .icon {

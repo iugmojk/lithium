@@ -33,6 +33,7 @@ version **3.52.0** (https://github.com/tabler/tabler-icons, publiée le
 | `icon-minus` | `minus.svg` | replier un groupe |
 | `icon-volume` | `volume.svg` | son actif |
 | `icon-volume-off` | `volume-off.svg` | son coupé |
+| `icon-x` | `x.svg` | supprimer, retirer, fermer |
 
 ## Choix du jeu (16 novembre 2026)
 

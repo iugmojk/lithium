@@ -49,8 +49,8 @@ test('icônes : uniquement Tabler, chaque classe a son SVG, aucun caractère en 
   assert.ok(fs.existsSync(path.join(publicDir, 'icons', 'tabler', 'LICENSE')));
   const used = new Set([...`${app}\n${compare}\n${html}`.matchAll(/icon-([a-z-]+)/g)].map((match) => match[1]));
   for (const name of used) assert.match(css, new RegExp(`\.icon-${name} \{`), `classe icon-${name} sans SVG`);
-  // Glyphes autrefois utilisés comme icônes : lecture, pause, ↻, ✎, ↑, ↓, ‹, ›, haut-parleurs.
-  const glyphs = /textContent = "[▶❚↻✎↑↓‹›+−]+"|\uD83D\uDD0[7A]|content: "[▶＋+−]/;
+  // Glyphes autrefois utilisés comme icônes : lecture, pause, ↻, ✎, ↑, ↓, ‹, ›, ×, haut-parleurs.
+  const glyphs = /textContent = "[▶❚↻✎↑↓‹›×+−]+"|el\("button", "[a-z-]+", "×"\)|\uD83D\uDD0[7A]|content: "[▶＋+−]/;
   for (const [name, text] of [['app.js', app], ['compare.js', compare], ['styles.css', css]]) {
     assert.doesNotMatch(text, glyphs, name);
   }
