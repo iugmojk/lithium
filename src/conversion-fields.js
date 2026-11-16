@@ -4,15 +4,9 @@
 const crypto = require("crypto");
 const { normalizeOutputFormat } = require("./encoder");
 const { normalizeAfterConvert } = require("./luma-bridge");
-
-const UNLIMITED_TARGET = "unlimited";
-
-// "unlimited" : aucune limite de taille, le meilleur profil est garde tel quel.
-function normalizeTargetMiB(value) {
-  if (value === UNLIMITED_TARGET) return UNLIMITED_TARGET;
-  const targetMiB = Number(value);
-  return [32, 60, 100, 200, 250, 300].includes(targetMiB) ? targetMiB : 60;
-}
+// Une seule définition des tailles visées, partagée avec l'encodeur : une taille
+// ajoutée d'un seul côté serait acceptée ici puis ramenée à 60 MiB à l'encodage.
+const { UNLIMITED_TARGET, normalizeTargetMiB } = require("./gif-plan");
 
 // Lecture d'un corps JSON : le champ est recopié tel quel, même absent ou objet.
 const COPY = "copy";
