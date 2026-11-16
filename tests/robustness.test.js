@@ -160,3 +160,92 @@ test('la route /api/convert n\'existe plus', async () => {
     await new Promise((resolve) => instance.close(resolve));
   }
 });
+
+test('un envoi multipart est écrit sur disque, champs compris, et refusé au-delà de la limite', async () => {
+  const { Readable } = require('node:stream');
+  const { receiveMultipart } = require('../src/multipart');
+  const boundary = 'kgoTestBoundary';
+  const content = Buffer.alloc(200000, 7);
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="maxFps"\r\n\r\n60\r\n`),
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n`),
+    content,
+    Buffer.from(`\r\n--${boundary}--\r\n`)
+  ]);
+  const chunks = [];
+  for (let i = 0; i < body.length; i += 777) chunks.push(body.subarray(i, i + 777));
+  const tempDir = path.join(dataDir, 'upload-test');
+  const req = Object.assign(Readable.from(chunks), { headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } });
+  const { fields, file } = await receiveMultipart(req, { tempDir, maxBytes: 10 * 1024 * 1024 });
+  assert.equal(fields.maxFps, '60');
+  assert.equal(file.filename, 'clip.mp4');
+  assert.equal(file.size, content.length);
+  assert.ok((await fs.readFile(file.path)).equals(content));
+
+  const big = Object.assign(Readable.from(chunks), { headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } });
+  await assert.rejects(receiveMultipart(big, { tempDir, maxBytes: 1000 }), (error) => error.statusCode === 413);
+  assert.equal(big.readableEnded, true);
+  const left = (await fs.readdir(tempDir)).filter((name) => name.endsWith('.part'));
+  assert.equal(left.length, 1, 'seul le premier envoi réussi reste');
+});
+
+test('signatures vidéo reconnues par la boîte d\'entrée', () => {
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(4)]);
+  assert.equal(server.isKnownVideoHeader(mp4), true);
+  assert.equal(server.isKnownVideoHeader(Buffer.from('GIF89a......')), true);
+  assert.equal(server.isKnownVideoHeader(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0])), true);
+  assert.equal(server.isKnownVideoHeader(Buffer.from('MZ\x90\x00 executable')), false);
+});
+
+test('un JSON illisible ou qui n\'est pas un objet est mis de côté, jamais écrasé', async () => {
+  const { readJsonPreservingCorrupt, writeJsonAtomic } = require('../src/json-file');
+  const dir = path.join(dataDir, 'json-test');
+  await fs.mkdir(dir, { recursive: true });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const [name, content] of [['broken.json', '{"items": ['], ['array.json', '[1, 2]'], ['number.json', '42']]) {
+      const file = path.join(dir, name);
+      await fs.writeFile(file, content);
+      assert.equal(await readJsonPreservingCorrupt(file), null);
+      const kept = (await fs.readdir(dir)).filter((entry) => entry.startsWith(`${name}.corrupt-`));
+      assert.equal(kept.length, 1, name);
+      assert.equal(await fs.readFile(path.join(dir, kept[0]), 'utf8'), content);
+    }
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(await readJsonPreservingCorrupt(path.join(dir, 'absent.json')), null);
+  await writeJsonAtomic(path.join(dir, 'ok.json'), { a: 1 });
+  assert.deepEqual(await readJsonPreservingCorrupt(path.join(dir, 'ok.json')), { a: 1 });
+  assert.deepEqual((await fs.readdir(dir)).filter((entry) => entry.endsWith('.tmp')), []);
+});
+
+test('un envoi en erreur est lu jusqu\'au bout, et un champ fichier vide n\'efface pas le vrai fichier', async () => {
+  const { Readable } = require('node:stream');
+  const { receiveMultipart } = require('../src/multipart');
+  const boundary = 'b0und';
+  const headers = { 'content-type': `multipart/form-data; boundary=${boundary}` };
+  const tempDir = path.join(dataDir, 'upload-test-2');
+
+  const longField = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\n`),
+    Buffer.alloc(300 * 1024, 97),
+    Buffer.from(`\r\n--${boundary}--\r\n`)
+  ]);
+  const chunks = [];
+  for (let i = 0; i < longField.length; i += 4096) chunks.push(longField.subarray(i, i + 4096));
+  const req = Object.assign(Readable.from(chunks), { headers });
+  await assert.rejects(receiveMultipart(req, { tempDir, maxBytes: 10 * 1024 * 1024 }), (error) => error.statusCode === 413);
+  assert.equal(req.readableEnded, true, 'la requête est lue jusqu\'au bout');
+  assert.equal(req.destroyed && !req.readableEnded, false);
+
+  const twoFiles = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="empty"; filename=""\r\n\r\n\r\n`),
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\n\r\nDATA\r\n`),
+    Buffer.from(`--${boundary}--\r\n`)
+  ]);
+  const { file } = await receiveMultipart(Object.assign(Readable.from([twoFiles]), { headers }), { tempDir, maxBytes: 1024 * 1024 });
+  assert.equal(file.filename, 'clip.mp4');
+  assert.equal(await fs.readFile(file.path, 'utf8'), 'DATA');
+});

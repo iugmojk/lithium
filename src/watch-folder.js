@@ -4,6 +4,7 @@
 // ceux qu'il a déjà traités (chemin, taille, date).
 const fs = require("fs/promises");
 const path = require("path");
+const { readJsonPreservingCorrupt, writeJsonAtomic } = require("./json-file");
 
 const VIDEO_PATTERN = /\.(mp4|m4v|mov|webm|mkv|avi|gif)$/i;
 const POLL_MS = 4000;
@@ -31,7 +32,9 @@ class FolderWatcher {
 
   async load() {
     try {
-      const raw = JSON.parse(await fs.readFile(this.statePath, "utf8"));
+      // Un watch.json abîmé est mis de côté (watch.json.corrupt-<date>).
+      const raw = await readJsonPreservingCorrupt(this.statePath);
+      if (!raw || typeof raw !== "object") throw new Error("Aucun etat");
       this.state = {
         enabled: raw.enabled === true,
         folder: typeof raw.folder === "string" ? raw.folder : "",
@@ -49,10 +52,7 @@ class FolderWatcher {
   }
 
   async save() {
-    await fs.mkdir(path.dirname(this.statePath), { recursive: true });
-    const temporary = `${this.statePath}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, JSON.stringify(this.state, null, 2), "utf8");
-    await fs.rename(temporary, this.statePath);
+    await writeJsonAtomic(this.statePath, this.state);
   }
 
   publicState() {

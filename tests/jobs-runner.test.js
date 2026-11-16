@@ -111,15 +111,6 @@ test('static files stay inside public and malformed URLs are not server errors',
   assert.equal((await raw('GET', '/..%2F..%2Fpackage.json')).status, 403);
 });
 
-test('an oversized body is read to the end and refused with 413', async () => {
-  const { Readable } = require('node:stream');
-  const body = Readable.from([Buffer.alloc(600), Buffer.alloc(600), Buffer.alloc(600)]);
-  await assert.rejects(server.readRequestBody(body, 1000), (error) => error.statusCode === 413 && /1000|MiB/.test(error.message));
-  assert.equal(body.readableEnded, true);
-  const small = Readable.from([Buffer.from('abc')]);
-  assert.equal((await server.readRequestBody(small, 1000)).toString(), 'abc');
-});
-
 test('saved fields keep the encoding settings, never the clip bounds', () => {
   const saved = server.toSavedFields({
     outputFormat: 'luma-mp4', targetMiB: 'unlimited', maxFps: 60, enhancement: 'anime-ai',

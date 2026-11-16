@@ -129,8 +129,19 @@ Toute l'API refuse un en-tête `Host` autre que `localhost`, `127.0.0.1` ou
 `[::1]` sur le port de KGO (rebinding DNS), et toute requête `POST` ou `DELETE`
 portant un en-tête `Origin` étranger : une page web ne peut ni changer la
 configuration (chemins des outils), ni lancer, ni supprimer quoi que ce soit.
-Passent l'interface elle-même, une extension Chrome (`chrome-extension://…`,
-pour Kuro) et les clients sans `Origin` (Luma, Yoru).
+Passent l'interface elle-même et les clients sans `Origin` (Luma, Yoru).
+Une extension Chrome (`chrome-extension://…`) n'a droit qu'aux deux envois de
+Kuro : `POST /api/inbox/tiktok` et `POST /api/jobs`. `POST /api/config`,
+`POST /api/tools/ytdlp/update` et `POST /api/watch`, qui désignent un
+exécutable lancé par KGO ou un dossier qu'il convertit, exigent l'en-tête
+`Origin` de KGO : seule son interface peut les appeler.
+
+`POST /api/inbox/file` refuse (415) un fichier dont le contenu n'est pas une
+vidéo ou un GIF reconnu, même renommé en `.mp4`. Un envoi par `POST /api/jobs`
+est écrit sur le disque pendant sa réception (plus de copie en mémoire) ; trois
+envois au plus en même temps (429 au-delà). Un `inbox.json`, `watch.json` ou
+`config.json` illisible est mis de côté en `<nom>.corrupt-<date>` au lieu
+d'être écrasé.
 
 ### Ce qui reste à vérifier à la main
 

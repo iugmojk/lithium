@@ -6,6 +6,8 @@ const http = require("http");
 const path = require("path");
 const { getPublicConfig, getToolStatus, normalizeOutputFormat, optimizeGif, savePublicConfig, runTool } = require("./encoder");
 const jobContext = require("./job-context");
+const { readJsonPreservingCorrupt, writeJsonAtomic } = require("./json-file");
+const { receiveMultipart } = require("./multipart");
 const lumaBridge = require("./luma-bridge");
 const { FolderWatcher } = require("./watch-folder");
 const ytdlp = require("./ytdlp");
@@ -321,19 +323,6 @@ function resolveSourceDir(sourceId) {
   const sourceDir = path.resolve(SOURCES_DIR, sourceId);
   if (sourceDir !== sourcesRoot && sourceDir.startsWith(`${sourcesRoot}${path.sep}`)) return sourceDir;
   return null;
-}
-
-// Écriture atomique (fichier temporaire puis renommage) : un arrêt de KGO en
-// pleine écriture ne laisse jamais un job.json vide ou tronqué.
-async function writeJsonAtomic(filePath, value) {
-  const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(temporary, JSON.stringify(value, null, 2), "utf8");
-    await fs.rename(temporary, filePath);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => {});
-    throw error;
-  }
 }
 
 async function writeJobManifest(job) {
@@ -740,97 +729,6 @@ async function serveStatic(req, res, url) {
   }
 }
 
-function parseContentDisposition(headerValue) {
-  const result = {};
-  for (const segment of String(headerValue || "").split(";")) {
-    const [rawKey, ...rawValue] = segment.trim().split("=");
-    if (!rawKey || rawValue.length === 0) continue;
-    result[rawKey.toLowerCase()] = rawValue
-      .join("=")
-      .replace(/^"|"$/g, "")
-      .replace(/\\"/g, "\"");
-  }
-  return result;
-}
-
-function parseMultipart(buffer, boundary) {
-  const boundaryBuffer = Buffer.from(`--${boundary}`);
-  const parts = [];
-  let cursor = buffer.indexOf(boundaryBuffer);
-
-  while (cursor !== -1) {
-    cursor += boundaryBuffer.length;
-    if (buffer[cursor] === 45 && buffer[cursor + 1] === 45) break;
-    if (buffer[cursor] === 13 && buffer[cursor + 1] === 10) cursor += 2;
-
-    let nextBoundary = buffer.indexOf(boundaryBuffer, cursor);
-    if (nextBoundary === -1) break;
-
-    let end = nextBoundary;
-    if (buffer[end - 2] === 13 && buffer[end - 1] === 10) end -= 2;
-
-    const rawPart = buffer.subarray(cursor, end);
-    const headerEnd = rawPart.indexOf(Buffer.from("\r\n\r\n"));
-    if (headerEnd !== -1) {
-      const headerText = rawPart.subarray(0, headerEnd).toString("utf8");
-      const content = rawPart.subarray(headerEnd + 4);
-      const headers = {};
-
-      for (const line of headerText.split("\r\n")) {
-        const separator = line.indexOf(":");
-        if (separator === -1) continue;
-        headers[line.slice(0, separator).toLowerCase()] = line.slice(separator + 1).trim();
-      }
-
-      const disposition = parseContentDisposition(headers["content-disposition"]);
-      if (disposition.name) {
-        parts.push({
-          name: disposition.name,
-          filename: disposition.filename,
-          contentType: headers["content-type"],
-          content
-        });
-      }
-    }
-
-    cursor = nextBoundary;
-  }
-
-  return parts;
-}
-
-function readRequestBody(req, maxBytes = MAX_UPLOAD_BYTES) {
-  return new Promise((resolve, reject) => {
-    let chunks = [];
-    let total = 0;
-    let tooLarge = false;
-
-    req.on("data", (chunk) => {
-      if (tooLarge) return;
-      total += chunk.length;
-      if (total > maxBytes) {
-        // La suite est lue sans être gardée : le navigateur reçoit bien le 413
-        // au lieu d'une connexion coupée.
-        tooLarge = true;
-        chunks = [];
-        return;
-      }
-      chunks.push(chunk);
-    });
-
-    req.on("end", () => {
-      if (!tooLarge) {
-        resolve(Buffer.concat(chunks));
-        return;
-      }
-      const error = new Error(`Fichier trop lourd : ${Math.round(maxBytes / 1024 / 1024)} MiB au plus par envoi.`);
-      error.statusCode = 413;
-      reject(error);
-    });
-    req.on("error", reject);
-  });
-}
-
 function readJsonBody(req, maxBytes = 64 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -949,18 +847,17 @@ function normalizeInboxEntry(body) {
   };
 }
 
+// Un inbox.json abîmé est mis de côté (inbox.json.corrupt-<date>) au lieu
+// d'être écrasé par la liste vide de l'écriture suivante.
 async function readInbox() {
-  const data = await readJsonFile(INBOX_FILE);
+  const data = await readJsonPreservingCorrupt(INBOX_FILE);
   return Array.isArray(data?.items)
     ? data.items.filter((item) => item?.id && (item?.url || item?.path)).slice(-100)
     : [];
 }
 
 async function writeInbox(items) {
-  await fs.mkdir(path.dirname(INBOX_FILE), { recursive: true });
-  const temporary = `${INBOX_FILE}.${process.pid}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify({ schemaVersion: 1, items }, null, 2), "utf8");
-  await fs.rename(temporary, INBOX_FILE);
+  await writeJsonAtomic(INBOX_FILE, { schemaVersion: 1, items });
 }
 
 function mutateInbox(mutation) {
@@ -1119,6 +1016,36 @@ async function hasMp4Signature(filePath) {
     const header = Buffer.alloc(12);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     return bytesRead >= 8 && header.toString("ascii", 4, 8) === "ftyp";
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+// Signature des formats acceptés par la boîte d'entrée : un fichier renommé en
+// .mp4 (document, exécutable) n'est pas copié dans les sources.
+function isKnownVideoHeader(header) {
+  if (header.length < 12) return false;
+  const box = header.toString("ascii", 4, 8);
+  if (["ftyp", "moov", "mdat", "wide", "free", "skip"].includes(box)) return true; // MP4, M4V, MOV
+  if (header.readUInt32BE(0) === 0x1a45dfa3) return true; // WebM, MKV (EBML)
+  const start = header.toString("ascii", 0, 6);
+  if (start === "GIF87a" || start === "GIF89a") return true;
+  if (header.toString("ascii", 0, 4) === "RIFF") {
+    const kind = header.toString("ascii", 8, 12);
+    return kind === "WEBP" || kind === "AVI ";
+  }
+  return false;
+}
+
+async function hasVideoSignature(filePath) {
+  let handle = null;
+  try {
+    handle = await fs.open(filePath, "r");
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return isKnownVideoHeader(header.subarray(0, bytesRead));
   } catch {
     return false;
   } finally {
@@ -1443,7 +1370,7 @@ async function renameTikTokVideo(videoPath, metadata) {
 
 async function writeSourceManifest(sourceDir, source) {
   try {
-    await fs.writeFile(path.join(sourceDir, "source.json"), JSON.stringify(source, null, 2), "utf8");
+    await writeJsonAtomic(path.join(sourceDir, "source.json"), source);
   } catch {
     // Source metadata is helpful, not critical.
   }
@@ -1609,31 +1536,6 @@ async function handleCreateTikTokSource(req, res) {
   }
 }
 
-async function readMultipartUpload(req) {
-  const contentType = req.headers["content-type"] || "";
-  const match = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
-  if (!match) {
-    const error = new Error("Requete invalide.");
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const body = await readRequestBody(req);
-  const parts = parseMultipart(body, match[1] || match[2]);
-  const fields = {};
-  let upload = null;
-
-  for (const part of parts) {
-    if (part.filename) {
-      upload = part;
-    } else {
-      fields[part.name] = part.content.toString("utf8");
-    }
-  }
-
-  return { fields, upload };
-}
-
 function buildEncodeOptions(fields = {}) {
   const options = {};
   for (const key of ENCODE_FIELDS) {
@@ -1697,22 +1599,43 @@ function buildOutputBaseName(inputName, fields = {}, job = {}) {
   return [sanitizeNamePart(sourceBase, "kraken"), comment].filter(Boolean).join("-");
 }
 
+// Envois simultanés limités : chacun s'écrit sur le disque pendant sa réception.
+const MAX_CONCURRENT_UPLOADS = 3;
+let activeUploads = 0;
+
 async function handleCreateJob(req, res) {
   pruneOldJobs();
-  const { fields, upload } = await readMultipartUpload(req);
-
-  if (!upload || upload.content.length === 0) {
-    sendJson(res, 400, { ok: false, error: "Aucun MP4 recu." });
+  if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+    req.resume();
+    sendJson(res, 429, { ok: false, error: "Trop d'envois en meme temps : reessaie dans un instant." });
     return;
   }
 
   const jobId = crypto.randomUUID();
   const jobDir = path.join(JOBS_DIR, jobId);
-  await fs.mkdir(jobDir, { recursive: true });
+  let received;
+  activeUploads += 1;
+  try {
+    // Le fichier va directement dans le dossier de la conversion, sans passer
+    // par la mémoire.
+    received = await receiveMultipart(req, { tempDir: jobDir, maxBytes: MAX_UPLOAD_BYTES });
+  } catch (error) {
+    await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  } finally {
+    activeUploads -= 1;
+  }
+  const { fields, file: upload } = received;
+
+  if (!upload || upload.size === 0) {
+    await fs.rm(jobDir, { recursive: true, force: true }).catch(() => {});
+    sendJson(res, 400, { ok: false, error: "Aucun MP4 recu." });
+    return;
+  }
 
   const inputName = sanitizeFileName(upload.filename);
   const inputPath = path.join(jobDir, inputName);
-  await fs.writeFile(inputPath, upload.content);
+  await fs.rename(upload.path, inputPath);
 
   const job = createJobRecord({
     jobId,
@@ -2157,9 +2080,25 @@ async function handleSourceVideo(req, res, url) {
 // ---------------------------------------------------------------- KGO 1.0
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-// Kuro appelle KGO depuis son service worker (identifiant non fixé, extension décompressée).
+// Kuro appelle KGO depuis son service worker (identifiant non fixé, extension
+// décompressée) : une extension ne peut donc pas être reconnue à son
+// identifiant. Elle n'a droit qu'aux deux envois de Kuro ; toute autre
+// extension installée ne peut rien changer d'autre dans KGO.
 const EXTENSION_ORIGIN_PATTERN = /^chrome-extension:\/\/[a-p]{32}$/;
+const EXTENSION_ROUTES = new Set(["POST /api/inbox/tiktok", "POST /api/jobs"]);
+// Routes qui choisissent un exécutable lancé ensuite par KGO ou un dossier
+// dont il convertit le contenu : réservées à l'interface de KGO (en-tête
+// Origin de KGO exigé). Luma, Kuro et Yoru ne s'en servent pas.
+const OWN_ORIGIN_ROUTES = new Set(["POST /api/config", "POST /api/tools/ytdlp/update", "POST /api/watch"]);
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function getRequestPathname(req) {
+  try {
+    return new URL(req.url, "http://localhost").pathname;
+  } catch {
+    return "";
+  }
+}
 
 function isOwnOrigin(origin, port = PORT) {
   return origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`;
@@ -2184,12 +2123,20 @@ function rejectUntrustedRequest(req, res) {
     sendJson(res, 403, { ok: false, error: "Hote non local refuse." });
     return true;
   }
+  if (SAFE_METHODS.has(req.method)) return false;
   const origin = req.headers.origin;
-  if (!SAFE_METHODS.has(req.method) && origin && !isOwnOrigin(origin, port) && !EXTENSION_ORIGIN_PATTERN.test(origin)) {
-    sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
-    return true;
+  const route = `${req.method} ${getRequestPathname(req)}`;
+  if (OWN_ORIGIN_ROUTES.has(route)) {
+    if (!isOwnOrigin(origin, port)) {
+      sendJson(res, 403, { ok: false, error: "Reglage reserve a l'interface de KGO." });
+      return true;
+    }
+    return false;
   }
-  return false;
+  if (!origin || isOwnOrigin(origin, port)) return false;
+  if (EXTENSION_ORIGIN_PATTERN.test(origin) && EXTENSION_ROUTES.has(route)) return false;
+  sendJson(res, 403, { ok: false, error: "Requete d'une autre origine refusee." });
+  return true;
 }
 
 // Une page web ouverte dans le navigateur ne peut pas déposer de chemin local :
@@ -2224,6 +2171,11 @@ async function normalizeInboxFile(body) {
   if (stat.size > MAX_TIKTOK_BYTES) {
     const error = new Error("Fichier trop lourd pour KGO.");
     error.statusCode = 413;
+    throw error;
+  }
+  if (!await hasVideoSignature(resolved)) {
+    const error = new Error("Ce fichier n'est pas une video ou un GIF reconnu.");
+    error.statusCode = 415;
     throw error;
   }
   const origin = body?.origin && typeof body.origin === "object" ? body.origin : {};
@@ -2261,6 +2213,11 @@ async function handleCreateInboxSource(_req, res, inboxId) {
   const stat = await fs.stat(entry.path).catch(() => null);
   if (!stat?.isFile()) {
     sendJson(res, 404, { ok: false, error: "Le fichier envoye n'existe plus." });
+    return;
+  }
+  // Le fichier a pu être remplacé depuis son dépôt dans la boîte.
+  if (!INBOX_FILE_PATTERN.test(entry.path) || !await hasVideoSignature(entry.path)) {
+    sendJson(res, 415, { ok: false, error: "Ce fichier n'est pas une video ou un GIF reconnu." });
     return;
   }
   const sourceId = crypto.randomUUID();
@@ -2658,13 +2615,15 @@ function isProcessAlive(pid) {
 }
 
 async function removeStaleTempFiles() {
-  const dirs = new Set([DATA_DIR, path.dirname(INBOX_FILE), path.dirname(WATCH_FILE)]);
-  try {
-    for (const entry of await fs.readdir(JOBS_DIR, { withFileTypes: true })) {
-      if (entry.isDirectory()) dirs.add(path.join(JOBS_DIR, entry.name));
+  const dirs = new Set([ROOT_DIR, DATA_DIR, path.dirname(INBOX_FILE), path.dirname(WATCH_FILE)]);
+  for (const root of [JOBS_DIR, SOURCES_DIR]) {
+    try {
+      for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+        if (entry.isDirectory()) dirs.add(path.join(root, entry.name));
+      }
+    } catch {
+      // Pas encore de conversions ni de sources.
     }
-  } catch {
-    // Pas encore de conversions.
   }
   let removed = 0;
   for (const dir of dirs) {
@@ -2754,7 +2713,6 @@ module.exports = {
   enqueueJob,
   jobs,
   parseRangeHeader,
-  readRequestBody,
   removeStaleTempFiles,
   reviveInterruptedManifest,
   stopForShutdown,
@@ -2764,6 +2722,7 @@ module.exports = {
   getFieldsFromJsonBody,
   lumaContext,
   normalizeInboxFile,
+  isKnownVideoHeader,
   resultMessage,
   matchesTikTokDuration,
   findCachedTikTokVideos,

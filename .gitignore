@@ -16,3 +16,8 @@ public/ai-comparison/
 
 # Chemins propres à cette machine (voir config.example.json)
 config.json
+
+# Fichiers JSON illisibles mis de côté par KGO (contenu local)
+*.corrupt-*
+# Temporaires d'écriture atomique laissés par un arrêt brutal
+*.json.*.tmp

@@ -231,7 +231,11 @@ subtests.push(['a send left pending while Luma was closed leaves once Luma answe
 
 subtests.push(['Luma can drop a local file in the inbox, browsers cannot', async () => {
   const source = path.join(dataDir, 'clip.mp4');
-  await fs.writeFile(source, 'fake video');
+  // En-tête MP4 minimal (boîte ftyp) : la boîte d'entrée vérifie la signature.
+  await fs.writeFile(source, Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(12)]));
+  const disguised = path.join(dataDir, 'notes.mp4');
+  await fs.writeFile(disguised, 'pas une video');
+  assert.equal((await kgo('POST', '/api/inbox/file', { path: disguised })).status, 415);
 
   const foreign = await kgo('POST', '/api/inbox/file', { path: source }, { origin: 'https://evil.example' });
   assert.equal(foreign.status, 403);
@@ -356,10 +360,23 @@ subtests.push(['a foreign web page can neither change anything nor read through 
   assert.equal(await rawStatus('GET', '/api/config', { host: `127.0.0.1:${kgoPort === 65535 ? 1 : kgoPort + 1}` }), 403);
   assert.equal(await rawStatus('GET', '/api/config', { host: `localhost:${kgoPort}` }), 200);
 
-  // L'application elle-même, l'extension Kuro et les clients sans Origin (Luma, Yoru) passent.
+  // L'application elle-même et les clients sans Origin (Luma, Yoru) passent.
   assert.equal((await kgo('POST', '/api/sources/job/absent', undefined, { origin: `http://localhost:${kgoPort}` })).status, 404);
-  assert.equal((await kgo('POST', '/api/sources/job/absent', undefined, { origin: `chrome-extension://${'a'.repeat(32)}` })).status, 404);
   assert.equal((await kgo('POST', '/api/sources/job/absent')).status, 404);
+
+  // Une extension n'a droit qu'aux deux envois de Kuro.
+  const extension = { origin: `chrome-extension://${'a'.repeat(32)}`, 'content-type': 'application/json' };
+  assert.equal(await rawStatus('POST', '/api/sources/job/absent', extension), 403);
+  assert.equal(await rawStatus('POST', '/api/config', extension, config), 403);
+  assert.equal(await rawStatus('DELETE', '/api/jobs', extension), 403);
+  assert.notEqual(await rawStatus('POST', '/api/inbox/tiktok', extension, JSON.stringify({ url: 'pas un lien' })), 403);
+  assert.notEqual(await rawStatus('POST', '/api/jobs', { ...extension, 'content-type': 'multipart/form-data; boundary=x' }, '--x--'), 403);
+
+  // Les réglages qui désignent un exécutable ou un dossier surveillé : interface de KGO seulement.
+  assert.equal(await rawStatus('POST', '/api/config', { 'content-type': 'application/json' }, config), 403);
+  assert.equal(await rawStatus('POST', '/api/watch', { 'content-type': 'application/json' }, JSON.stringify({ enabled: false })), 403);
+  assert.equal(await rawStatus('POST', '/api/tools/ytdlp/update', { 'content-type': 'application/json' }, '{}'), 403);
+  assert.deepEqual((await kgo('GET', '/api/config')).payload, before.payload);
 }]);
 
 test('KGO 1.0 bridge, inbox, storage and watched folder', async (t) => {

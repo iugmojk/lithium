@@ -5,6 +5,7 @@ const path = require("path");
 
 const aiWorker = require("./ai-worker");
 const jobContext = require("./job-context");
+const { readJsonPreservingCorrupt, writeJsonAtomic } = require("./json-file");
 const interpolation = require("./interpolation");
 const studioTools = require("./studio");
 const videoExport = require("./video-export");
@@ -206,11 +207,12 @@ async function findExecutable(name) {
 async function getToolConfig() {
   if (toolConfigCache) return toolConfigCache;
 
+  // Un config.json abîmé est mis de côté (config.json.corrupt-<date>) : la
+  // sauvegarde suivante ne l'écrase pas sans trace.
   try {
-    const raw = await fs.readFile(CONFIG_PATH, "utf8");
-    toolConfigCache = JSON.parse(raw);
+    toolConfigCache = (await readJsonPreservingCorrupt(CONFIG_PATH)) || {};
   } catch {
-    toolConfigCache = {};
+    return {};
   }
   return toolConfigCache;
 }
@@ -349,14 +351,17 @@ async function applyToolPathConfig(next, nextConfig, name) {
 }
 
 async function savePublicConfig(nextConfig) {
-  const current = await getToolConfig();
+  // Lecture directe, sans le cache ni le repli sur {} de getToolConfig : un
+  // config.json verrouillé fait échouer la sauvegarde au lieu d'être écrasé
+  // par les seuls chemins d'outils.
+  const current = (await readJsonPreservingCorrupt(CONFIG_PATH)) || {};
   const next = { ...current };
 
   await applyToolPathConfig(next, nextConfig, "gifski");
   await applyToolPathConfig(next, nextConfig, "yt-dlp");
   await applyToolPathConfig(next, nextConfig, "realesrgan-ncnn-vulkan");
 
-  await fs.writeFile(CONFIG_PATH, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  await writeJsonAtomic(CONFIG_PATH, next, { trailingNewline: true });
   clearToolCache();
   return getPublicConfig();
 }
