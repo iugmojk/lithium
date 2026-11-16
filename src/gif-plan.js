@@ -229,110 +229,158 @@ function addRefinement(refinements, existingKeys, attempt, patch, settings, reas
   existingKeys.add(key);
 }
 
-function buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys) {
+// Contexte commun aux stratégies d'affinage : l'essai mesuré, sa taille, la
+// cible, les paliers disponibles et add(patch, reason) qui ajoute un affinage
+// (sauf s'il a déjà été tenté).
+function createRefinementContext(attempt, bytes, targetBytes, options, attemptedKeys) {
   const settings = getBaseSettings(options);
-  const ratio = bytes / targetBytes;
   const existingKeys = new Set(attemptedKeys);
   const refinements = [];
-  const colorSteps = getColorSteps(settings.targetMiB);
-  const qualitySteps = getQualitySteps(settings.targetMiB);
-  const sizeSteps = getSizeSteps(settings.allowScaleDown, attempt.engine);
+  return {
+    attempt,
+    bytes,
+    targetBytes,
+    settings,
+    ratio: bytes / targetBytes,
+    refinements,
+    colorSteps: getColorSteps(settings.targetMiB),
+    qualitySteps: getQualitySteps(settings.targetMiB),
+    sizeSteps: getSizeSteps(settings.allowScaleDown, attempt.engine),
+    add(patch, reason) {
+      addRefinement(refinements, existingKeys, attempt, patch, settings, reason);
+    }
+  };
+}
 
-  if (ratio > 1) {
+// Essai trop lourd, FFmpeg : moins de couleurs, puis un tramage plus léger.
+function addFfmpegReductions(ctx) {
+  const { attempt, ratio } = ctx;
+  const estimatedColors = Math.max(48, Math.round(attempt.colors / Math.pow(ratio, 0.88)));
+  for (const colors of nearestLowerSteps(ctx.colorSteps, attempt.colors, estimatedColors, 3)) {
+    ctx.add({ colors }, "colors-down");
+  }
+
+  if (attempt.dither === "sierra2_4a") {
+    ctx.add({ dither: "bayer:bayer_scale=4" }, "dither-down");
+  } else if (attempt.dither?.startsWith("bayer")) {
+    ctx.add({ dither: "none" }, "dither-down");
+  }
+}
+
+// Essai trop lourd, gifski : qualité plus basse.
+function addGifskiReductions(ctx) {
+  const { attempt, ratio } = ctx;
+  const estimatedQuality = Math.max(40, Math.round(attempt.quality / Math.pow(ratio, 0.92)));
+  for (const quality of nearestLowerSteps(ctx.qualitySteps, attempt.quality, estimatedQuality, 3)) {
+    ctx.add({ quality }, "quality-down");
+  }
+}
+
+// Essai trop lourd, tous moteurs : moins d'images par seconde (10 au minimum).
+function addFpsDown(ctx) {
+  const { attempt, bytes, targetBytes } = ctx;
+  if (attempt.fps <= 10) return;
+  const rawFps = attempt.fps * (targetBytes / bytes);
+  const estimatedFps = Math.max(10, Math.min(attempt.fps - 1, Math.floor(rawFps)));
+  const fpsCandidates = uniqueNumbers([
+    Math.ceil(rawFps),
+    estimatedFps,
+    estimatedFps - 1,
+    Math.floor((attempt.fps + estimatedFps) / 2)
+  ])
+    .filter((fps) => fps >= 10 && fps < attempt.fps)
+    .sort((a, b) => b - a)
+    .slice(0, 3);
+
+  for (const fps of fpsCandidates) {
+    ctx.add({ fps }, "fps-down");
+  }
+}
+
+// Essai trop léger : plus d'images par seconde, jusqu'au FPS max.
+function addFpsUp(ctx) {
+  const { attempt, bytes, targetBytes, settings } = ctx;
+  if (attempt.fps >= settings.maxFps) return;
+  const rawFps = attempt.fps * (targetBytes / Math.max(bytes, 1));
+  const fpsCandidates = uniqueNumbers([
+    Math.floor(rawFps),
+    Math.ceil(rawFps),
+    Math.ceil((attempt.fps + Math.min(settings.maxFps, Math.floor(rawFps))) / 2),
+    attempt.fps + 1
+  ])
+    .filter((fps) => fps > attempt.fps && fps <= settings.maxFps)
+    .sort((a, b) => Math.abs(a - rawFps) - Math.abs(b - rawFps) || b - a)
+    .slice(0, 3);
+
+  for (const fps of fpsCandidates) {
+    ctx.add({ fps }, "fps-up");
+  }
+}
+
+// Essai trop léger, FFmpeg : plus de couleurs, puis le tramage le plus fin.
+function addFfmpegVisualUpgrades(ctx) {
+  const { attempt, bytes, targetBytes } = ctx;
+  const estimatedColors = Math.min(256, Math.round(attempt.colors * Math.pow(targetBytes / Math.max(bytes, 1), 0.74)));
+  for (const colors of nearestHigherSteps(ctx.colorSteps, attempt.colors, estimatedColors, 3)) {
+    ctx.add({ colors }, "colors-up");
+  }
+
+  if (attempt.dither !== "sierra2_4a") {
+    ctx.add({ dither: "sierra2_4a" }, "dither-up");
+  }
+}
+
+// Essai trop léger, gifski : qualité plus haute.
+function addGifskiVisualUpgrades(ctx) {
+  const { attempt, bytes, targetBytes } = ctx;
+  const estimatedQuality = Math.min(100, Math.round(attempt.quality * Math.pow(targetBytes / Math.max(bytes, 1), 0.7)));
+  for (const quality of nearestHigherSteps(ctx.qualitySteps, attempt.quality, estimatedQuality, 3)) {
+    ctx.add({ quality }, "quality-up");
+  }
+}
+
+function addVisualQualityUp(ctx) {
+  if (ctx.attempt.engine === "ffmpeg") {
+    addFfmpegVisualUpgrades(ctx);
+  } else {
+    addGifskiVisualUpgrades(ctx);
+  }
+}
+
+// Essai trop léger : image plus grande, sans dépasser DEFAULT_SIZE.
+function addSizeUp(ctx) {
+  const { attempt, bytes, targetBytes } = ctx;
+  const estimatedSize = Math.min(DEFAULT_SIZE, Math.round(attempt.size * Math.sqrt(targetBytes / Math.max(bytes, 1))));
+  for (const size of nearestHigherSteps(ctx.sizeSteps, attempt.size, estimatedSize, 2)) {
+    ctx.add({ size }, "size-up");
+  }
+}
+
+function buildRefinementAttempts(attempt, bytes, targetBytes, options, attemptedKeys) {
+  const ctx = createRefinementContext(attempt, bytes, targetBytes, options, attemptedKeys);
+
+  if (ctx.ratio > 1) {
     if (attempt.engine === "ffmpeg") {
-      const estimatedColors = Math.max(48, Math.round(attempt.colors / Math.pow(ratio, 0.88)));
-      for (const colors of nearestLowerSteps(colorSteps, attempt.colors, estimatedColors, 3)) {
-        addRefinement(refinements, existingKeys, attempt, { colors }, settings, "colors-down");
-      }
-
-      if (attempt.dither === "sierra2_4a") {
-        addRefinement(refinements, existingKeys, attempt, { dither: "bayer:bayer_scale=4" }, settings, "dither-down");
-      } else if (attempt.dither?.startsWith("bayer")) {
-        addRefinement(refinements, existingKeys, attempt, { dither: "none" }, settings, "dither-down");
-      }
+      addFfmpegReductions(ctx);
     } else {
-      const estimatedQuality = Math.max(40, Math.round(attempt.quality / Math.pow(ratio, 0.92)));
-      for (const quality of nearestLowerSteps(qualitySteps, attempt.quality, estimatedQuality, 3)) {
-        addRefinement(refinements, existingKeys, attempt, { quality }, settings, "quality-down");
-      }
+      addGifskiReductions(ctx);
     }
-
-    if (attempt.fps > 10) {
-      const rawFps = attempt.fps * (targetBytes / bytes);
-      const estimatedFps = Math.max(10, Math.min(attempt.fps - 1, Math.floor(rawFps)));
-      const fpsCandidates = uniqueNumbers([
-        Math.ceil(rawFps),
-        estimatedFps,
-        estimatedFps - 1,
-        Math.floor((attempt.fps + estimatedFps) / 2)
-      ])
-        .filter((fps) => fps >= 10 && fps < attempt.fps)
-        .sort((a, b) => b - a)
-        .slice(0, 3);
-
-      for (const fps of fpsCandidates) {
-        addRefinement(refinements, existingKeys, attempt, { fps }, settings, "fps-down");
-      }
-    }
-
-    return refinements.slice(0, 5);
+    addFpsDown(ctx);
+    return ctx.refinements.slice(0, 5);
   }
 
-  const fillRatio = ratio;
-  if (fillRatio >= getTargetFill(settings.priority)) return [];
+  const fillRatio = ctx.ratio;
+  if (fillRatio >= getTargetFill(ctx.settings.priority)) return [];
 
-  function addFpsUp() {
-    if (attempt.fps >= settings.maxFps) return;
-    const rawFps = attempt.fps * (targetBytes / Math.max(bytes, 1));
-    const fpsCandidates = uniqueNumbers([
-      Math.floor(rawFps),
-      Math.ceil(rawFps),
-      Math.ceil((attempt.fps + Math.min(settings.maxFps, Math.floor(rawFps))) / 2),
-      attempt.fps + 1
-    ])
-      .filter((fps) => fps > attempt.fps && fps <= settings.maxFps)
-      .sort((a, b) => Math.abs(a - rawFps) - Math.abs(b - rawFps) || b - a)
-      .slice(0, 3);
-
-    for (const fps of fpsCandidates) {
-      addRefinement(refinements, existingKeys, attempt, { fps }, settings, "fps-up");
-    }
-  }
-
-  function addVisualQualityUp() {
-    if (attempt.engine === "ffmpeg") {
-      const estimatedColors = Math.min(256, Math.round(attempt.colors * Math.pow(targetBytes / Math.max(bytes, 1), 0.74)));
-      for (const colors of nearestHigherSteps(colorSteps, attempt.colors, estimatedColors, 3)) {
-        addRefinement(refinements, existingKeys, attempt, { colors }, settings, "colors-up");
-      }
-
-      if (attempt.dither !== "sierra2_4a") {
-        addRefinement(refinements, existingKeys, attempt, { dither: "sierra2_4a" }, settings, "dither-up");
-      }
-    } else {
-      const estimatedQuality = Math.min(100, Math.round(attempt.quality * Math.pow(targetBytes / Math.max(bytes, 1), 0.7)));
-      for (const quality of nearestHigherSteps(qualitySteps, attempt.quality, estimatedQuality, 3)) {
-        addRefinement(refinements, existingKeys, attempt, { quality }, settings, "quality-up");
-      }
-    }
-  }
-
-  function addSizeUp() {
-    const estimatedSize = Math.min(DEFAULT_SIZE, Math.round(attempt.size * Math.sqrt(targetBytes / Math.max(bytes, 1))));
-    for (const size of nearestHigherSteps(sizeSteps, attempt.size, estimatedSize, 2)) {
-      addRefinement(refinements, existingKeys, attempt, { size }, settings, "size-up");
-    }
-  }
-
-  const upgradeOrder = settings.priority === "smooth"
+  const upgradeOrder = ctx.settings.priority === "smooth"
     ? [addFpsUp, addVisualQualityUp, addSizeUp]
     : [addVisualQualityUp, addSizeUp, addFpsUp];
 
   for (const addUpgrades of upgradeOrder) {
-    addUpgrades();
+    addUpgrades(ctx);
   }
 
-  return refinements.slice(0, 6);
+  return ctx.refinements.slice(0, 6);
 }
 
 function getTargetFill(priority) {
