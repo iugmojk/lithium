@@ -739,10 +739,13 @@ h2 {
 }
 
 .advanced-settings > summary::after {
-  content: "＋";
-  color: var(--accent-strong);
-  font-size: 1.15rem;
-  font-weight: 800;
+  content: "";
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background-color: var(--accent-strong);
+  -webkit-mask: url("icons/tabler/plus.svg") center / contain no-repeat;
+  mask: url("icons/tabler/plus.svg") center / contain no-repeat;
 }
 
 .advanced-settings[open] > summary {
@@ -750,7 +753,8 @@ h2 {
 }
 
 .advanced-settings[open] > summary::after {
-  content: "−";
+  -webkit-mask-image: url("icons/tabler/minus.svg");
+  mask-image: url("icons/tabler/minus.svg");
 }
 
 .advanced-summary-title {
@@ -2447,9 +2451,15 @@ legend,
 }
 
 .profile-button.video-profile strong::before {
-  content: "▶ ";
-  color: var(--amber);
-  font-size: 0.8em;
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.3em;
+  vertical-align: -0.08em;
+  background-color: var(--amber);
+  -webkit-mask: url("icons/tabler/player-play.svg") center / contain no-repeat;
+  mask: url("icons/tabler/player-play.svg") center / contain no-repeat;
 }
 
 .custom-profiles {
@@ -2625,10 +2635,13 @@ legend,
 }
 
 .studio-settings > summary::after {
-  content: "+";
-  color: var(--accent-strong);
-  font-size: 1.15rem;
-  font-weight: 800;
+  content: "";
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background-color: var(--accent-strong);
+  -webkit-mask: url("icons/tabler/plus.svg") center / contain no-repeat;
+  mask: url("icons/tabler/plus.svg") center / contain no-repeat;
 }
 
 .studio-settings[open] > summary {
@@ -2636,7 +2649,8 @@ legend,
 }
 
 .studio-settings[open] > summary::after {
-  content: "−";
+  -webkit-mask-image: url("icons/tabler/minus.svg");
+  mask-image: url("icons/tabler/minus.svg");
 }
 
 .studio-settings.active .advanced-summary-note {
@@ -3177,4 +3191,36 @@ legend,
 
 .confirm-dialog-ok {
   color: var(--red);
+}
+
+/* Icônes : Tabler Icons, seul jeu du projet (docs/ICONES.md). Le SVG sert de
+   masque et prend la couleur du texte, donc le thème et l'état du bouton. */
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  vertical-align: -0.18em;
+  background-color: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.icon-play { --icon: url("icons/tabler/player-play.svg"); }
+.icon-pause { --icon: url("icons/tabler/player-pause.svg"); }
+.icon-refresh { --icon: url("icons/tabler/refresh.svg"); }
+.icon-pencil { --icon: url("icons/tabler/pencil.svg"); }
+.icon-arrow-up { --icon: url("icons/tabler/arrow-up.svg"); }
+.icon-arrow-down { --icon: url("icons/tabler/arrow-down.svg"); }
+.icon-chevron-left { --icon: url("icons/tabler/chevron-left.svg"); }
+.icon-chevron-right { --icon: url("icons/tabler/chevron-right.svg"); }
+.icon-plus { --icon: url("icons/tabler/plus.svg"); }
+.icon-minus { --icon: url("icons/tabler/minus.svg"); }
+.icon-volume { --icon: url("icons/tabler/volume.svg"); }
+.icon-volume-off { --icon: url("icons/tabler/volume-off.svg"); }
+
+.queue-action .icon,
+.history-group-chevron .icon {
+  width: 16px;
+  height: 16px;
 }

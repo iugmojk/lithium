@@ -38,3 +38,20 @@ test('les aperçus ne partent jamais à plein volume', () => {
   assert.match(app, /const DEFAULT_PREVIEW_VOLUME = 0\.25;/);
   assert.doesNotMatch(app, /volume: Number\.isFinite\(volume\) \? clampNumber\(volume, 0, 1\) : 1/);
 });
+
+test('icônes : uniquement Tabler, chaque classe a son SVG, aucun caractère en guise d\'icône', () => {
+  const css = fs.readFileSync(path.join(publicDir, 'styles.css'), 'utf8');
+  const compare = fs.readFileSync(path.join(publicDir, 'compare.js'), 'utf8');
+  for (const match of css.matchAll(/url\("icons\/([^"]+)"\)/g)) {
+    assert.ok(fs.existsSync(path.join(publicDir, 'icons', match[1])), match[1]);
+    assert.match(match[1], /^tabler\//);
+  }
+  assert.ok(fs.existsSync(path.join(publicDir, 'icons', 'tabler', 'LICENSE')));
+  const used = new Set([...`${app}\n${compare}\n${html}`.matchAll(/icon-([a-z-]+)/g)].map((match) => match[1]));
+  for (const name of used) assert.match(css, new RegExp(`\.icon-${name} \{`), `classe icon-${name} sans SVG`);
+  // Glyphes autrefois utilisés comme icônes : lecture, pause, ↻, ✎, ↑, ↓, ‹, ›, haut-parleurs.
+  const glyphs = /textContent = "[▶❚↻✎↑↓‹›+−]+"|\uD83D\uDD0[7A]|content: "[▶＋+−]/;
+  for (const [name, text] of [['app.js', app], ['compare.js', compare], ['styles.css', css]]) {
+    assert.doesNotMatch(text, glyphs, name);
+  }
+});

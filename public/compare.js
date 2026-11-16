@@ -213,9 +213,9 @@
       this.bindStage();
 
       const transport = el("footer", "compare-transport");
-      const previous = this.button("‹", "Image précédente (←)", () => this.step(-1));
-      this.playButton = this.button("▶", "Lecture (Espace)", () => this.toggle());
-      const next = this.button("›", "Image suivante (→)", () => this.step(1));
+      const previous = this.button("chevron-left", "Image précédente (←)", () => this.step(-1));
+      this.playButton = this.button("play", "Lecture (Espace)", () => this.toggle());
+      const next = this.button("chevron-right", "Image suivante (→)", () => this.step(1));
       this.timeline = el("input", "compare-timeline");
       Object.assign(this.timeline, { type: "range", min: "0", max: "1", step: "any", value: "0" });
       this.timeline.setAttribute("aria-label", "Position");
@@ -247,8 +247,12 @@
       return select;
     }
 
-    button(text, title, onClick) {
-      const button = el("button", "compare-chip", text);
+    // Bouton à icône Tabler (docs/ICONES.md) ; le titre sert de libellé.
+    button(iconName, title, onClick) {
+      const button = el("button", "compare-chip");
+      const icon = el("span", `icon icon-${iconName}`);
+      icon.setAttribute("aria-hidden", "true");
+      button.appendChild(icon);
       button.type = "button";
       button.title = title;
       button.setAttribute("aria-label", title);
@@ -411,14 +415,14 @@
       if (!this.ready) return;
       this.playing = true;
       this.clockStart = performance.now() - this.time * 1000;
-      this.playButton.textContent = "❚❚";
+      this.playButton.querySelector(".icon").className = "icon icon-pause";
     }
 
     pause() {
       // Position exacte à l'instant de la pause, même si l'onglet a sauté des images.
       if (this.playing) this.time = loopTime((performance.now() - this.clockStart) / 1000, this.duration);
       this.playing = false;
-      this.playButton.textContent = "▶";
+      this.playButton.querySelector(".icon").className = "icon icon-play";
       this.render();
     }
 

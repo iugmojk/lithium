@@ -281,7 +281,7 @@ function syncAudioControls() {
   const percent = Math.round((Number(videoPreview.volume) || 0) * 100);
   muteButton.setAttribute("aria-pressed", String(videoPreview.muted));
   muteButton.title = videoPreview.muted ? "Activer le son" : "Couper le son";
-  muteIcon.textContent = videoPreview.muted ? "\uD83D\uDD07" : "\uD83D\uDD0A";
+  setIcon(muteIcon, videoPreview.muted ? "volume-off" : "volume");
   if (volumeSlider) volumeSlider.value = String(percent);
   if (volumeValue) volumeValue.textContent = videoPreview.muted ? "Muet" : `${percent} %`;
 }
@@ -532,6 +532,24 @@ function delay(ms) {
 // ou ne répond plus, réponse JSON lue. Rend { response, payload } ; c'est à
 // l'appelant de regarder response.ok.
 const API_TIMEOUT_MS = 30000;
+
+// Icônes Tabler (docs/ICONES.md) : un <span class="icon icon-…">, jamais un
+// caractère ni un emoji.
+function createIcon(name) {
+  const icon = document.createElement("span");
+  icon.className = `icon icon-${name}`;
+  icon.setAttribute("aria-hidden", "true");
+  return icon;
+}
+
+function setIcon(element, name) {
+  if (!element) return;
+  for (const className of [...element.classList]) {
+    if (className.startsWith("icon-")) element.classList.remove(className);
+  }
+  element.classList.add("icon", `icon-${name}`);
+  element.textContent = "";
+}
 
 async function apiRequest(url, { method = "GET", json, timeoutMs = API_TIMEOUT_MS, fallback = "Requête impossible." } = {}) {
   let response;
@@ -1533,7 +1551,7 @@ function seekPreview(seconds) {
 
 function updatePlaybackButton() {
   const isPlaying = !videoPreview.paused && !videoPreview.ended;
-  playPauseIcon.textContent = isPlaying ? "\u275A\u275A" : "\u25B6";
+  setIcon(playPauseIcon, isPlaying ? "pause" : "play");
   playPauseButton.setAttribute("aria-label", isPlaying ? "Mettre en pause" : "Lire");
   playPauseButton.title = isPlaying ? "Mettre en pause" : "Lire l'extrait";
 }
@@ -2113,7 +2131,8 @@ function renderHistory(allItems) {
     const groupChevron = document.createElement("span");
     groupChevron.className = "history-group-chevron";
     groupChevron.setAttribute("aria-hidden", "true");
-    groupChevron.textContent = initiallyExpanded ? "−" : "+";
+    const groupIcon = createIcon(initiallyExpanded ? "minus" : "plus");
+    groupChevron.append(groupIcon);
     groupButton.append(groupText, groupChevron);
 
     const groupItems = document.createElement("div");
@@ -2125,7 +2144,7 @@ function renderHistory(allItems) {
       const expanded = groupButton.getAttribute("aria-expanded") === "true";
       groupButton.setAttribute("aria-expanded", String(!expanded));
       groupItems.hidden = expanded;
-      groupChevron.textContent = expanded ? "+" : "−";
+      setIcon(groupIcon, expanded ? "plus" : "minus");
       if (expanded) expandedHistoryBatches.delete(batchId);
       else expandedHistoryBatches.add(batchId);
     });
@@ -2840,7 +2859,7 @@ function renderQueue() {
     const runButton = document.createElement("button");
     runButton.className = "queue-action queue-run-action";
     runButton.type = "button";
-    runButton.textContent = item.status === "done" ? "↻" : "▶";
+    runButton.append(createIcon(item.status === "done" ? "refresh" : "play"));
     runButton.title = item.status === "done" ? "Reconvertir cette entrée" : "Convertir cette entrée";
     runButton.setAttribute("aria-label", runButton.title);
     runButton.disabled = isBusy || ["loading", "running", "retrying", "source-error"].includes(item.status) ||
@@ -2853,7 +2872,7 @@ function renderQueue() {
     const renameButton = document.createElement("button");
     renameButton.className = "queue-action";
     renameButton.type = "button";
-    renameButton.textContent = "✎";
+    renameButton.append(createIcon("pencil"));
     renameButton.title = "Renommer cette entrée";
     renameButton.setAttribute("aria-label", renameButton.title);
     renameButton.disabled = isBusy;
@@ -2865,8 +2884,9 @@ function renderQueue() {
     const upButton = document.createElement("button");
     upButton.className = "queue-action";
     upButton.type = "button";
-    upButton.textContent = "↑";
+    upButton.append(createIcon("arrow-up"));
     upButton.title = "Monter";
+    upButton.setAttribute("aria-label", upButton.title);
     upButton.disabled = index === 0 || isBusy;
     upButton.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -2876,8 +2896,9 @@ function renderQueue() {
     const downButton = document.createElement("button");
     downButton.className = "queue-action";
     downButton.type = "button";
-    downButton.textContent = "↓";
+    downButton.append(createIcon("arrow-down"));
     downButton.title = "Descendre";
+    downButton.setAttribute("aria-label", downButton.title);
     downButton.disabled = index === queue.length - 1 || isBusy;
     downButton.addEventListener("click", (event) => {
       event.stopPropagation();

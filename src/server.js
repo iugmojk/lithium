@@ -101,6 +101,7 @@ const MIME_TYPES = {
   ".gif": "image/gif",
   ".ico": "image/x-icon",
   ".png": "image/png",
+  ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
   ".mov": "video/quicktime",
