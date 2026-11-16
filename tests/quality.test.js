@@ -46,7 +46,7 @@ test('final render never goes below the 640 px square floor', () => {
 });
 
 test('application versions remain synchronized', async () => {
-  const versions = await Promise.all(['src/server.js','public/app.js','launch.vbs'].map(async p => {
+  const versions = await Promise.all(['src/constants.js','public/app.js','launch.vbs'].map(async p => {
     const text = await fs.readFile(path.join(__dirname,'..',p),'utf8');
     return text.match(/APP_VERSION = "([^"]+)"/)[1];
   }));
