@@ -1,6 +1,11 @@
 node_modules/
 *.log
 
+# Consignes et réglages d'agents locaux
+/AGENTS.md
+/CLAUDE.md
+/.claude/
+
 # Données utilisateur et sorties (vidéos sources, GIF produits)
 jobs/
 sources/
