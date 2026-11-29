@@ -2,6 +2,14 @@
 
 Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
 
+## Licence
+
+Le code de KGO est sous [PolyForm Strict 1.0.0](LICENSE.md). Cette licence
+autorise l'usage non commercial. Il faut une autorisation distincte pour un
+usage commercial, une modification ou une redistribution.
+
+Les [icônes Tabler](public/icons/tabler/LICENSE) sont sous licence MIT.
+
 ## Nouveautés de la version 1.2 (12 novembre 2026)
 
 - **Arrêter** (en-tête de la file) : annule la conversion en cours, IA, RIFE,
