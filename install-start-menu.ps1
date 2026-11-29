@@ -3,6 +3,10 @@ $ErrorActionPreference = "Stop"
 $projectDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 $launcherPath = Join-Path $projectDirectory "launch.vbs"
 $iconPath = Join-Path $projectDirectory "public\app-icon.ico"
+$localIconPath = Join-Path $projectDirectory "local-icons\app-icon.ico"
+if (Test-Path -LiteralPath $localIconPath -PathType Leaf) {
+    $iconPath = $localIconPath
+}
 $programsDirectory = Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"
 $shortcutPath = Join-Path $programsDirectory "Kraken GIF Optimizer.lnk"
 $wscriptPath = Join-Path $env:WINDIR "System32\wscript.exe"

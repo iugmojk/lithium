@@ -35,6 +35,13 @@ version **3.52.0** (https://github.com/tabler/tabler-icons, publiée le
 | `icon-volume-off` | `volume-off.svg` | son coupé |
 | `icon-x` | `x.svg` | supprimer, retirer, fermer |
 
+## Icône de l'application
+
+Le navigateur et le raccourci Windows utilisent le monogramme KGO par défaut.
+Pour personnaliser l'icône sur ton PC, place `app-icon.ico` et, si besoin,
+`app-icon.png` dans `local-icons/` à la racine de KGO. Git ignore ce dossier.
+Relance `install-start-menu.ps1` pour mettre à jour le raccourci Windows.
+
 ## Choix du jeu (16 novembre 2026)
 
 Choisi par un vote de cinq modèles indépendants, demandé par Nath, sur un même

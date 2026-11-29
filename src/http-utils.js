@@ -3,7 +3,7 @@
 const fs = require("fs/promises");
 const fsSync = require("fs");
 const path = require("path");
-const { PORT, PUBLIC_DIR } = require("./constants");
+const { DATA_DIR, PORT, PUBLIC_DIR } = require("./constants");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -56,14 +56,23 @@ function getPublicPath(urlPath) {
 }
 
 async function serveStatic(req, res, url) {
-  const filePath = getPublicPath(url.pathname);
+  let filePath = getPublicPath(url.pathname);
   if (!filePath) {
     sendText(res, 403, "Forbidden");
     return;
   }
 
   try {
-    const stat = await fs.stat(filePath);
+    let stat;
+    if (url.pathname === "/app-icon.ico" || url.pathname === "/app-icon.png") {
+      const localIcon = path.join(DATA_DIR, "local-icons", path.basename(url.pathname));
+      const localStat = await fs.stat(localIcon).catch(() => null);
+      if (localStat?.isFile()) {
+        filePath = localIcon;
+        stat = localStat;
+      }
+    }
+    stat ??= await fs.stat(filePath);
     if (!stat.isFile()) {
       sendText(res, 404, "Not found");
       return;

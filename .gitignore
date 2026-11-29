@@ -6,6 +6,7 @@ jobs/
 sources/
 inbox.json
 watch.json
+/local-icons/
 
 # Binaires, runtimes IA, modèles et archives : trop lourds, reconstruits localement
 tools/
