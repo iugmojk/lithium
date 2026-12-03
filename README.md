@@ -13,12 +13,31 @@ appear on screen, with an English translation where it helps.
 
 There are no npm dependencies to install. For a first GIF conversion, drop a
 local video and pick the `NZXT CAM 32` profile. GIF and video exports work
-with FFmpeg and FFprobe. Luma is a separate application, currently private.
-The actions that send results to Luma need it to be running on the same PC.
+with FFmpeg and FFprobe. Sending results to [Luma](#luma--coming-soon)
+requires it to be running on the same PC.
 
 To create a Start menu shortcut, run `./install-start-menu.ps1` from
 PowerShell in the project folder.
 To run the tests, run `npm test`.
+
+## Luma — Coming Soon
+
+Lithium started as a companion app for **Luma** (project codename **Bismuth**),
+an independent Windows application for hardware control and personalization.
+
+Luma aims to provide the following features.
+
+- Centralized RGB control for devices from multiple brands.
+- Direct USB communication with NZXT Kraken displays, independently of NZXT CAM.
+- Animated lighting effects and customizable scenes.
+- GIF and video playback with optimized media caching.
+- Hardware monitoring and cooling control.
+- Integration with Lithium for media processing.
+
+Luma is in active development. Its repository remains private while the
+architecture, performance, stability, and hardware compatibility are refined.
+
+[Luma (Bismuth) on GitHub — private repository](https://github.com/iugmojk/bismuth)
 
 ## License
 
