@@ -22,6 +22,9 @@ public/ai-comparison/
 
 # Chemins propres à cette machine (voir config.example.json)
 config.json
+.env
+.env.*
+!.env.example
 
 # Fichiers JSON illisibles mis de côté par KGO (contenu local)
 *.corrupt-*

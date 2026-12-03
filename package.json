@@ -2,8 +2,8 @@
   "name": "kraken-gif-optimizer",
   "version": "1.2.0",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE.md",
-  "description": "Local Windows helper for converting MP4 clips into NZXT Kraken-ready GIFs.",
+  "license": "GPL-3.0-only",
+  "description": "Local Windows app for optimizing GIFs for NZXT Kraken and exporting video.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",

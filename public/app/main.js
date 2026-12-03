@@ -392,6 +392,13 @@ syncAudioControls();
 applyTheme(localStorage.getItem("kraken-theme") || "dark");
 applyDefaultEditorSettings();
 loadConfig();
+const aiComparisonLink = document.querySelector("#aiComparisonLink");
+if (aiComparisonLink) {
+  fetch(aiComparisonLink.href, { method: "HEAD" }).then(
+    response => { aiComparisonLink.hidden = !response.ok; },
+    () => { aiComparisonLink.hidden = true; }
+  );
+}
 loadHistory();
 restoreQueue().finally(() => {
   loadKuroInbox();

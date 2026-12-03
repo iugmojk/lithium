@@ -41,23 +41,3 @@ Le navigateur et le raccourci Windows utilisent le monogramme KGO par défaut.
 Pour personnaliser l'icône sur ton PC, place `app-icon.ico` et, si besoin,
 `app-icon.png` dans `local-icons/` à la racine de KGO. Git ignore ce dossier.
 Relance `install-start-menu.ps1` pour mettre à jour le raccourci Windows.
-
-## Choix du jeu (16 novembre 2026)
-
-Choisi par un vote de cinq modèles indépendants, demandé par Nath, sur un même
-dossier (règles du projet, 12 icônes à couvrir, critères : licence,
-couverture, cohérence visuelle, intégration, pérennité). Décompte de Borda
-(3, 2, 1, 0 points).
-
-| Votant | 1er | 2e | 3e | 4e |
-|---|---|---|---|---|
-| Claude Sonnet | Tabler | Phosphor | Lucide | Material |
-| Claude Opus | Tabler | Lucide | Phosphor | Material |
-| Claude Haiku | Tabler | Lucide | Phosphor | Material |
-| Codex Sol | Lucide | Tabler | Phosphor | Material |
-| Codex Astra | Tabler | Lucide | Phosphor | Material |
-
-Résultat : Tabler 14 points (4 premières places), Lucide 10, Phosphor 6,
-Material Symbols 0. Raisons principales : licence MIT simple, catalogue le plus
-large pour les besoins futurs, trait fin en `currentColor` lisible à 14-20 px
-sur fond sombre. Changer de jeu est une décision de Nath.

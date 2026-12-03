@@ -2,11 +2,26 @@
 
 Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
 
+## Démarrage rapide
+
+1. Installe Node.js 18 ou plus et ajoute FFmpeg et FFprobe au `PATH` Windows.
+2. Clone le dépôt. Si tu télécharges l’archive ZIP depuis GitHub, décompresse-la.
+3. Lance `start.bat` ou exécute `npm start` et ouvre <http://localhost:4130>.
+
+Aucune dépendance npm à installer. Pour une première conversion GIF, dépose une
+vidéo locale et choisis le profil `NZXT CAM 32`. Les exports GIF et vidéo
+fonctionnent avec FFmpeg et FFprobe. Luma est une application séparée,
+actuellement privée. Les actions d’envoi à Luma nécessitent qu’elle tourne
+sur le même PC.
+
+Pour créer un raccourci dans le menu Démarrer, lance
+`./install-start-menu.ps1` depuis PowerShell dans le dossier du projet.
+Pour exécuter les tests, lance `npm test`.
+
 ## Licence
 
-Le code de KGO est sous [PolyForm Strict 1.0.0](LICENSE.md). Cette licence
-autorise l'usage non commercial. Il faut une autorisation distincte pour un
-usage commercial, une modification ou une redistribution.
+Le code de KGO est sous [GNU General Public License version 3](LICENSE)
+(`GPL-3.0-only`).
 
 Les [icônes Tabler](public/icons/tabler/LICENSE) sont sous licence MIT.
 
@@ -155,18 +170,21 @@ d'être écrasé.
 
 ### Ce qui reste à vérifier à la main
 
-Les tests automatiques encodent de vraies vidéos avec le FFmpeg fourni et font
+Les tests automatiques encodent de vraies vidéos avec FFmpeg et font
 dialoguer KGO avec une API Luma en simulation. Restent à vérifier en usage
 réel : l'AV1 et le H.265 sur de longues vidéos (temps d'encodage), l'aperçu
 H.265 dans Chrome selon le décodeur matériel, et l'affichage sur le vrai
 Kraken d'une scène créée depuis KGO.
 
-## Ce qu'il faut
+## Outils optionnels
 
-- Node.js 18 ou plus. Deja present sur cette machine.
-- FFmpeg et FFprobe dans le PATH Windows. Obligatoire pour convertir les videos.
-- gifski CLI est optionnel. L'application sait l'utiliser en mode Auto si un vrai binaire console est disponible.
-- yt-dlp est optionnel pour les MP4 locaux, mais necessaire pour coller un lien TikTok.
+- gifski CLI est optionnel. L'application sait l'utiliser en mode Auto si un binaire console est disponible.
+- yt-dlp est nécessaire pour importer un lien TikTok. La recherche TikTok et le mode de secours lorsque yt-dlp échoue utilisent Chrome.
+- Pour l’upscale, installe la version Windows de [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), avec le modèle AnimeVideo-v3. Renseigne le chemin de `realesrgan-ncnn-vulkan.exe` dans `Configuration moteur`.
+- Pour la fluidification, installe RIFE en suivant les indications ci-dessous.
+
+`config.example.json` donne des exemples de chemins. Les réglages de
+`Configuration moteur` sont enregistrés localement dans `config.json`.
 
 ## Profils rapides
 
@@ -247,16 +265,6 @@ Luma saute simplement les images en trop ; un GIF ne fait pas mieux.
 - Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB). Elle donne aussi la durée de conversion attendue, d'après la médiane des conversions terminées semblables de l'historique (même amélioration et même IA, même fluidification, GIF ou vidéo) ; sans conversion semblable, elle n'en affiche pas.
 - 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 20, 10 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). gifski, lui, releve tout delai sous 20 ms a 20 ms : ses GIF « 60 FPS » se jouaient a 50 FPS (49,97 FPS mesures sur quatre GIF du 29 octobre 2026). Depuis le 31 octobre 2026, KGO remet ensuite la timeline exacte dans le GIF (20, 10, 20 ms...) quand toutes ses images ont garde 20 ms ; sinon il le laisse tel quel. Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
 
-## Lancer l'application
-
-Recherche `Kraken GIF Optimizer` dans le menu Demarrer et ouvre le raccourci. Le serveur se lance en arriere-plan et le navigateur s'ouvre automatiquement.
-
-Le fichier `start.bat` fait maintenant exactement la meme chose en un double-clic.
-
-```text
-http://localhost:4130
-```
-
 ## Notes
 
 Le GIF est un format lourd. Pour tenir sous 32 MiB ou 60 MiB, l'application essaie plusieurs profils en gardant d'abord une sortie carree propre, puis en baissant progressivement le framerate et le nombre de couleurs. La resolution de rendu ne descend jamais sous 640 x 640.
@@ -298,7 +306,7 @@ le bouton `Source` donne accès à la timeline et au volume. Le GIF lui-même
 reste muet, comme tout GIF exporté.
 
 Sur une entrée qui a encore sa vidéo d'origine, `Reconvertir la source` ajoute
-cette vidéo entière à la file avec le profil Vidéo HD (MP4 avec le son). Tu peux
+cette vidéo entière à la file au format `MP4 pour Luma`. Tu peux
 choisir un autre format ou ajuster l'extrait avant de lancer la conversion.
 
 Quand Luma est lance, le bouton `Ajouter a Luma` importe directement un GIF
@@ -313,6 +321,9 @@ attente. Les conversions faites avant ce changement gardent leur erreur ; le
 bouton `Ajouter a Luma` de l'historique les envoie.
 
 ## Boite d'entree Kuro
+
+Cette intégration utilise Kuro et Yoru, des projets séparés de KGO. Tu peux
+importer un lien TikTok directement dans KGO.
 
 Depuis une fiche Kuro marquee `J'aime`, Yoru peut proposer des edits TikTok
 publics. Kuro peut aussi ajouter directement une video TikTok avec son bouton
@@ -347,8 +358,6 @@ ecoute exclusivement sur `127.0.0.1`. Elle ne doit pas etre exposee sur le LAN.
 
 Chaque conversion ecrit un petit `job.json` dans son dossier. L'historique peut donc retrouver les GIFs termines apres redemarrage. Le bouton `Nettoyer` supprime les conversions terminees et leurs fichiers locaux dans `jobs/`.
 
-Le paquet winget `ImageOptim.gifski` installe une application graphique sur cette machine. L'application ignore ce binaire pour eviter d'ouvrir une fenetre au lancement et n'active gifski que si un vrai binaire console est fourni.
-
 Pour utiliser un vrai gifski CLI, renseigne son chemin dans le panneau `Configuration moteur` de l'interface. Le CLI officiel peut recevoir un flux FFmpeg, donc l'application lui enverra des images preparees par FFmpeg au lieu de lui demander d'ouvrir directement le MP4.
 
 Pour utiliser les liens TikTok, renseigne aussi le chemin `yt-dlp.exe` dans le meme panneau si l'application ne le detecte pas automatiquement. Les liens sont acceptes uniquement depuis un domaine TikTok.
@@ -361,18 +370,18 @@ donc un `yt-dlp.exe` rangé dans un dossier protégé (Program Files) ou install
 avec pip ne peut pas se mettre à jour ainsi : le message l'indique. Quand un lien
 TikTok échoue avec un yt-dlp trop ancien, l'erreur propose la mise à jour.
 Routes : `GET /api/tools/ytdlp` et `POST /api/tools/ytdlp/update`.
-# Moteur APISR et laboratoire IA (13 septembre 2026)
+## Moteurs d’amélioration IA
 
 Dans Paramètres avancés → Amélioration → IA Anime, le menu Moteur IA permet
 de choisir APISR ×2, AniSD ×2 ou Real-ESRGAN. Le choix est conservé par entrée de file.
-Les anciens réglages continuent d'utiliser Real-ESRGAN. Le runtime CUDA propre
-à KGO se trouve dans `tools/ai-runtime` ; voir `tools/apisr/README.md`.
+Les anciens réglages continuent d'utiliser Real-ESRGAN. APISR et AniSD
+nécessitent un runtime CUDA et des scripts d’intégration locaux qui ne sont
+pas fournis dans le dépôt public.
 
 AniSD ×2 (« fidèle max », ajouté le 29 octobre 2026) nettoie la compression sans
 redessiner les traits, là où APISR les reconstruit. Il passe par TensorRT : environ
 1,6 fois plus lent qu'APISR, et le premier usage prépare le moteur pour la carte
-(environ 45 s). Installation et licence : `tools/anisd/README.md`. Comparatif des
-modèles testés : `experiments/animesharp-20261029/`.
+(environ 45 s).
 
 Comparer les IA : le bouton « Comparer les IA » (vidéo active de la file : fichier
 ou lien TikTok) et le même bouton sur une ligne de l'historique génèrent une version
@@ -400,19 +409,14 @@ cadence visée. Deux dessins séparés de plus de 0,15 s (une pose) ou par un
 changement de plan (`scdet`, score ≥ 10) restent tels quels, sans fondu.
 Les exports vidéo conservent le son par défaut, y compris après l'IA et RIFE.
 
-Outil : `rife-ncnn-vulkan` 20221029 (nihui, licence MIT) avec le modèle
-`rife-v4.6`, dans `tools/rife` (ignoré par Git ; téléchargé le 31 octobre 2026
-depuis les releases GitHub du projet, seuls l'exe, `vcomp140.dll`, le modèle et
-la licence sont gardés). Sur une RTX 4070 Ti SUPER : environ 110 images
+Décompresse l’[archive Windows de rife-ncnn-vulkan 20221029](https://github.com/nihui/rife-ncnn-vulkan/releases/tag/20221029)
+dans `tools/rife/`. Ce dossier doit contenir directement
+`rife-ncnn-vulkan.exe`, ses DLL et le dossier du modèle `rife-v4.6/`.
+Sur une RTX 4070 Ti SUPER : environ 110 images
 générées par seconde. Mesuré sur une mire « en deux » à 24 FPS : 120 images à
 60 FPS dont plus de 100 différentes, contre 24 dessins à l'origine. Le rendu sur
 un vrai anime est une affaire de goût : la version `+ RIFE` du comparateur est
 faite pour en juger.
-
-Comparatif : http://127.0.0.1:4130/ai-comparison/index.html
-Rapport technique et incident de sources : `experiments/ai-20260913/RAPPORT.md`.
-SeedVR2 a été essayé mais reste hors du moteur de production.
-Les sources ne sont plus supprimées automatiquement après six heures.
 
 Pour isoler des tests, définir `KGO_DATA_DIR` vers un dossier dédié avant de
 lancer le serveur. Cette variable déplace jobs, sources et boîte Kuro, sans
