@@ -3,7 +3,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/iugmojk/lithium?include_prereleases)](https://github.com/iugmojk/lithium/releases)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-A local Windows app for turning short clips into square GIFs for NZXT Kraken displays or exporting video. The browser interface is in French.
+A local Windows app for turning short clips into square GIFs for NZXT Kraken displays or exporting video. The French translation of the browser interface is in progress. This guide gives English equivalents for the labels used below.
 
 ![Lithium previewing a GIF made from a synthetic test pattern](docs/images/kgo-interface.png)
 
@@ -13,7 +13,7 @@ A local Windows app for turning short clips into square GIFs for NZXT Kraken dis
 - Choose a GIF size target or export H.264, H.265, VP9, or AV1 video, depending on your FFmpeg build.
 - Queue conversions and reuse settings from local history. Optional tools add GIF encoding, web imports, upscaling, or frame interpolation.
 
-The first GitHub release is a source preview. Standard GIF conversion uses FFmpeg and FFprobe. Luma transfer and some AI profiles require separate components. See the [user guide](docs/usage.md) for supported tools and limitations.
+The first GitHub release is a source preview. Standard GIF conversion uses FFmpeg and FFprobe. Luma transfer and some AI profiles require separate components. The companion Luma app's French translation is also in progress. See the [user guide](docs/usage.md) for supported tools and limitations.
 
 ## Install on Windows
 
