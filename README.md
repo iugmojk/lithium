@@ -36,6 +36,7 @@ Luma aims to provide the following features.
 
 Luma is in active development. Its repository remains private while the
 architecture, performance, stability, and hardware compatibility are refined.
+The Luma interface is currently being translated into French.
 
 [Luma (Bismuth) on GitHub — private repository](https://github.com/iugmojk/bismuth)
 
