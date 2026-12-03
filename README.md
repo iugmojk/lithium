@@ -1,429 +1,440 @@
 # Kraken GIF Optimizer
 
-Application locale Windows pour convertir une vidéo courte en GIF optimisé pour un écran NZXT Kraken Elite 360 RGB, en MP4 pour Luma ou en vidéo (H.264, H.265, VP9, AV1).
+Local Windows application that converts a short video into a GIF optimized for an NZXT Kraken Elite 360 RGB screen, into an MP4 for Luma, or into a video (H.264, H.265, VP9, AV1).
 
-## Démarrage rapide
+The interface is in French. This README quotes the French labels as they
+appear on screen, with an English translation where it helps.
 
-1. Installe Node.js 18 ou plus et ajoute FFmpeg et FFprobe au `PATH` Windows.
-2. Clone le dépôt. Si tu télécharges l’archive ZIP depuis GitHub, décompresse-la.
-3. Lance `start.bat` ou exécute `npm start` et ouvre <http://localhost:4130>.
+## Quick start
 
-Aucune dépendance npm à installer. Pour une première conversion GIF, dépose une
-vidéo locale et choisis le profil `NZXT CAM 32`. Les exports GIF et vidéo
-fonctionnent avec FFmpeg et FFprobe. Luma est une application séparée,
-actuellement privée. Les actions d’envoi à Luma nécessitent qu’elle tourne
-sur le même PC.
+1. Install Node.js 18 or later and add FFmpeg and FFprobe to the Windows `PATH`.
+2. Clone the repository or download its archive from GitHub, then extract it.
+3. Run `start.bat` or `npm start`, then open <http://localhost:4130>.
 
-Pour créer un raccourci dans le menu Démarrer, lance
-`./install-start-menu.ps1` depuis PowerShell dans le dossier du projet.
-Pour exécuter les tests, lance `npm test`.
+There are no npm dependencies to install. For a first GIF conversion, drop a
+local video and pick the `NZXT CAM 32` profile. GIF and video exports work
+with FFmpeg and FFprobe. Luma is a separate application, currently private.
+The actions that send results to Luma need it to be running on the same PC.
 
-## Licence
+To create a Start menu shortcut, run `./install-start-menu.ps1` from
+PowerShell in the project folder.
+To run the tests, run `npm test`.
 
-Le code de KGO est sous [GNU General Public License version 3](LICENSE)
+## License
+
+KGO's code is licensed under the [GNU General Public License version 3](LICENSE)
 (`GPL-3.0-only`).
 
-Les [icônes Tabler](public/icons/tabler/LICENSE) sont sous licence MIT.
+The [Tabler icons](public/icons/tabler/LICENSE) are under the MIT license.
 
-## Nouveautés de la version 1.2 (12 novembre 2026)
+## What's new in version 1.2 (November 12, 2026)
 
-- **Arrêter** (en-tête de la file) : annule la conversion en cours, IA, RIFE,
-  FFmpeg, gifski et yt-dlp compris, puis arrête la file. L'entrée revient « en
-  attente » (marquée « Annulée ») ; la conversion annulée reste dans
-  l'historique avec sa source, sans ses essais. Route :
-  `POST /api/jobs/{id}/cancel` (200 si elle attendait, 202 si elle tournait).
-- **Une conversion à la fois** : le serveur traite les conversions dans l'ordre
-  d'arrivée, dossier surveillé compris, au lieu de les lancer en parallèle sur
-  la carte graphique. Une conversion qui attend affiche « En attente : N
-  conversions avant celle-ci ».
-- **Réglages** (historique) : reprend le format, l'atelier, l'IA, la
-  fluidification et l'envoi à Luma d'une conversion passée sur l'entrée active.
-  L'extrait, les bandes noires détectées et le nom dans Luma restent ceux de
-  l'entrée. Les conversions faites avant la 1.2 n'ont pas gardé leurs réglages.
-- **Dossier** (historique) : ouvre l'Explorateur avec le fichier sélectionné
-  (`POST /api/jobs/{id}/reveal`, Windows seulement).
-- **Carillon de fin de file** (`Paramètres avancés > Alertes`) : petit carillon
-  produit par KGO, avec son propre volume (25 % par défaut), quand une file ou
-  une conversion se termine ; désactivable. Pendant une file, le titre de
-  l'onglet affiche l'avancement (`42 % · Kraken GIF Optimizer`), puis
-  « Terminé » ou « Erreur » si l'onglet était en arrière-plan.
-- **Exporter les profils / Importer** (sous les profils) : sauvegarde les
-  profils personnels dans un fichier JSON et les recharge ; un profil du même
-  nom est remplacé, douze au plus.
+- **`Arrêter`** (Stop, in the queue header): cancels the running conversion,
+  including AI, RIFE, FFmpeg, gifski and yt-dlp, then stops the queue. The
+  entry goes back to « en attente » (waiting), marked « Annulée » (cancelled);
+  the cancelled conversion stays in the history with its source, without its
+  attempts. Route: `POST /api/jobs/{id}/cancel` (200 if it was waiting, 202 if
+  it was running).
+- **One conversion at a time**: the server processes conversions in order of
+  arrival, watch folder included, instead of running them in parallel on the
+  graphics card. A waiting conversion shows « En attente : N conversions avant
+  celle-ci » (waiting: N conversions ahead of this one).
+- **`Réglages`** (Settings, in the history): applies the format, the workshop
+  settings, the AI, the frame interpolation and the Luma send of a past
+  conversion to the active entry. The excerpt, the detected black bars and the
+  name in Luma stay those of the entry. Conversions made before 1.2 did not
+  keep their settings.
+- **`Dossier`** (Folder, in the history): opens File Explorer with the file
+  selected (`POST /api/jobs/{id}/reveal`, Windows only).
+- **End-of-queue chime** (`Paramètres avancés > Alertes`, i.e. Advanced
+  settings > Alerts): a small chime produced by KGO, with its own volume (25 %
+  by default), when a queue or a conversion finishes; it can be turned off.
+  While a queue runs, the tab title shows the progress
+  (`42 % · Kraken GIF Optimizer`), then « Terminé » (done) or « Erreur »
+  (error) if the tab was in the background.
+- **`Exporter les profils` / `Importer`** (Export profiles / Import, below the
+  profiles): saves the personal profiles to a JSON file and loads them back; a
+  profile with the same name is replaced, twelve at most.
 
-Corrections :
+Fixes:
 
-- Un gifski qui s'arrêtait pendant que FFmpeg lui envoyait encore des images
-  (plantage, ou annulation) faisait tomber tout le serveur (`EPIPE` non géré) ;
-  la tentative échoue maintenant proprement.
-- Une conversion coupée par la fermeture de KGO restait « En cours » pour
-  toujours et `Nettoyer` ne la supprimait pas : elle apparaît « Interrompue ».
-- `job.json` est écrit de façon atomique : un arrêt en pleine écriture ne
-  laisse plus un fichier vide, que l'historique prenait pour une ancienne
-  conversion terminée en affichant un essai intermédiaire comme résultat.
-- Une requête `Range: bytes=-N` (fin du fichier) recevait le début du fichier.
-- Une adresse mal encodée (`%E0`) donnait une erreur 500 ; un dossier voisin
-  nommé `public…` n'est plus atteignable par les fichiers statiques.
-- Un envoi trop lourd répond 413 avec la limite (750 MiB) au lieu d'une
-  erreur 500.
+- A gifski process that stopped while FFmpeg was still sending it frames
+  (crash or cancellation) brought down the whole server (unhandled `EPIPE`);
+  the attempt now fails cleanly.
+- A conversion cut off by closing KGO stayed « En cours » (in progress)
+  forever and `Nettoyer` (Clean up) did not delete it: it now shows up as
+  « Interrompue » (interrupted).
+- `job.json` is written atomically: a shutdown in the middle of a write no
+  longer leaves an empty file, which the history used to take for an old
+  finished conversion, showing an intermediate attempt as the result.
+- A `Range: bytes=-N` request (end of file) received the start of the file.
+- A badly encoded address (`%E0`) gave a 500 error; a neighbouring folder
+  named `public…` can no longer be reached through the static files.
+- An upload that is too large now gets a 413 response with the limit
+  (750 MiB) instead of a 500 error.
 
-## Nouveautés de la version 1.1 (31 octobre 2026)
+## What's new in version 1.1 (October 31, 2026)
 
-- **Fluidifier (RIFE)** : images intermédiaires pour l'anime animé en deux ou en
-  trois (voir « Fluidification RIFE » plus bas).
-- **Comparateur côte à côte** des versions de « Comparer les IA », qui ajoute
-  aussi une version `+ RIFE` quand RIFE est installé.
-- **Mise à jour de yt-dlp** en un clic depuis `Configuration moteur`.
-- **Sécurité** : une page web ne peut plus rien modifier dans KGO (voir
-  « Contrat local »).
+- **`Fluidifier (RIFE)`** (Smooth with RIFE): intermediate frames for anime
+  animated on twos or threes (see [RIFE frame interpolation](#rife-frame-interpolation-october-31-2026)
+  below).
+- **Side-by-side viewer** for the versions produced by « Comparer les IA »
+  (Compare AIs), which also adds a `+ RIFE` version when RIFE is installed.
+- **One-click yt-dlp update** from `Configuration moteur` (Engine
+  configuration).
+- **Security**: a web page can no longer change anything in KGO (see
+  [Local contract added](#local-contract-added)).
 
-Après la mise à jour, fermer le `node.exe` de KGO puis le relancer : l'interface
-signale « Serveur ancien » tant que l'ancien serveur tourne.
+After updating, close KGO's `node.exe` and start it again: the interface shows
+« Serveur ancien » (old server) as long as the old server is running.
 
-## Nouveautés de la version 1.0 (12 octobre 2026)
+## What's new in version 1.0 (October 12, 2026)
 
-KGO ne fait plus seulement des GIF pour l'écran du Kraken : c'est un petit
-studio vidéo local, relié à Luma dans les deux sens.
+KGO no longer only makes GIFs for the Kraken screen: it is a small local video
+studio, connected to Luma in both directions.
 
-- **Sortie vidéo** (`Format > Vidéo`, ou les profils `Vidéo HD`,
-  `Partage 25 Mo` et `WebM léger`) : MP4 H.264, MP4 H.265, WebM VP9 ou
-  WebM AV1 ; cadre carré pour le Kraken ou format d'origine ; 640, 720,
-  1080 px ou la définition de la source, jamais agrandie (le nom du fichier
-  donne la définition réellement obtenue) ; qualité constante (haute,
-  équilibrée, légère) ou **taille cible** en MiB, tenue en deux passes ; son
-  gardé ou retiré.
-- **Atelier** : vitesse de ×0,25 à ×4 (le son suit), luminosité, contraste,
-  saturation, netteté, miroirs, rotation. L'aperçu montre ces retouches en
-  direct.
-- **Bandes noires** : « Détecter et retirer » trouve la zone utile commune à
-  plusieurs images de l'extrait et la recadre.
-- **Boucle parfaite** : `Aller-retour` (la vidéo puis son envers) ou `Fondu`
-  (la fin se fond dans le début, durée réglable). « Trouver la boucle »
-  cherche dans l'extrait les deux instants les plus semblables et propose
-  trois boucles prêtes à appliquer.
-- **Aperçu fidèle au Kraken** : les navigateurs affichent 100 ms toute image
-  GIF de 10 ms ou moins, si bien qu'un GIF à 60 FPS y saccade. L'aperçu du
-  résultat respecte maintenant les délais réels, au rythme d'un écran 60 Hz,
-  et affiche la cadence mesurée.
-- **Luma en direct** : la pastille de l'en-tête indique si Luma est ouvert et
-  quelle scène il affiche. Un résultat peut être ajouté à Luma, devenir une
-  **scène assortie** (le média sur le Kraken, ses couleurs sur les
-  ventilateurs, la RAM et le GPU) ou être **affiché tout de suite sur le
-  Kraken**. Le menu `Après la conversion` fait la même chose automatiquement
-  pour chaque entrée. La case `Nom dans Luma`, sous ce menu et dans le
-  résultat, nomme le média et la scène ; vide, Luma reçoit le nom de l'entrée.
-  La provenance (compte et lien TikTok) suit dans tous les cas.
-- **Luma → KGO** : le bouton « Vers KGO » d'un média de Luma le dépose dans la
-  file de KGO (lancé au besoin) pour le recadrer, l'améliorer ou le convertir.
-- **Dossier surveillé** (Paramètres avancés) : chaque nouvelle vidéo déposée
-  dans un dossier est convertie avec les réglages enregistrés, puis passe par
-  `Après la conversion`. Ce qui s'y trouvait déjà n'est pas converti, et les
-  fichiers du dossier ne sont jamais modifiés.
-- **Profils personnels** : « Enregistrer ces réglages comme profil » garde le
-  format, l'atelier et l'envoi à Luma sous un nom (douze au plus).
-- **Historique** : recherche, filtre (GIF, MP4 pour Luma, vidéos, envoyés à
-  Luma, erreurs), suppression d'une seule conversion, espace disque occupé et
-  « Nettoyer les sources » (sources de plus de 7 jours, sauf celles de la file).
-  « Reconvertir la source » ouvre le média d'origine dans la file et présélectionne
-  « MP4 pour Luma ». Tu peux choisir un autre format avant de lancer l'export.
-- **Raccourcis** : Espace lecture, I / O début et fin, ← → une image (Maj : une
-  seconde), Ctrl+Entrée convertir.
-- **Formats d'entrée** : MKV, AVI et GIF en plus du MP4, du MOV et du WebM.
-- Correction : la progression de l'encodage « MP4 pour Luma » restait bloquée
-  (motif `\d` manquant).
+- **Video output** (`Format > Vidéo`, or the `Vidéo HD`, `Partage 25 Mo` and
+  `WebM léger` profiles): MP4 H.264, MP4 H.265, WebM VP9 or WebM AV1; square
+  frame for the Kraken or original aspect ratio; 640, 720, 1080 px or the
+  source resolution, never upscaled (the file name gives the resolution
+  actually obtained); constant quality (high, balanced, light) or a **target
+  size** in MiB, met in two passes; sound kept or removed.
+- **`Atelier`** (Workshop): speed from ×0.25 to ×4 (the sound follows),
+  brightness, contrast, saturation, sharpness, mirroring, rotation. The
+  preview shows these adjustments live.
+- **Black bars**: « Détecter et retirer » (Detect and remove) finds the useful
+  area shared by several frames of the excerpt and crops to it.
+- **Perfect loop**: `Aller-retour` (ping-pong: the video, then the video
+  reversed) or `Fondu` (crossfade: the end fades into the start, adjustable
+  duration). « Trouver la boucle » (Find the loop) searches the excerpt for
+  the two most similar moments and offers three loops ready to apply.
+- **Kraken-accurate preview**: browsers display any GIF frame of 10 ms or less
+  for 100 ms, so a 60 FPS GIF stutters there. The result preview now respects
+  the real delays, at the pace of a 60 Hz screen, and shows the measured frame
+  rate.
+- **Live Luma link**: the badge in the header shows whether Luma is open and
+  which scene it is displaying. A result can be added to Luma, become a
+  **matching scene** (the media on the Kraken, its colours on the fans, the RAM
+  and the GPU) or be **shown on the Kraken right away**. The
+  `Après la conversion` (After conversion) menu does the same automatically
+  for each entry. The `Nom dans Luma` (Name in Luma) field, below that menu and
+  in the result, names the media and the scene; if empty, Luma receives the
+  entry's name. The provenance (TikTok account and link) is passed along in
+  every case.
+- **Luma → KGO**: the « Vers KGO » (To KGO) button on a Luma media item drops
+  it into KGO's queue (starting KGO if needed) to crop, enhance or convert it.
+- **Watch folder** (`Paramètres avancés`): each new video dropped into a
+  folder is converted with the saved settings, then goes through
+  `Après la conversion`. What was already there is not converted, and the
+  files in the folder are never modified.
+- **Personal profiles**: « Enregistrer ces réglages comme profil » (Save these
+  settings as a profile) keeps the format, the workshop settings and the Luma
+  send under a name (twelve at most).
+- **History**: search, filter (GIF, MP4 for Luma, videos, sent to Luma,
+  errors), deletion of a single conversion, disk space used and « Nettoyer les
+  sources » (Clean up sources: sources older than 7 days, except those in the
+  queue). « Reconvertir la source » (Reconvert the source) opens the original
+  media in the queue and preselects « MP4 pour Luma » (MP4 for Luma). You can
+  pick another format before starting the export.
+- **Shortcuts**: Space play, I / O start and end, ← → one frame (Shift: one
+  second), Ctrl+Enter convert.
+- **Input formats**: MKV, AVI and GIF in addition to MP4, MOV and WebM.
+- Fix: the progress of the « MP4 pour Luma » encode stayed stuck (missing `\d`
+  pattern).
 
-### Contrat local ajouté
+### Local contract added
 
-Tout reste sur `127.0.0.1` :
+Everything stays on `127.0.0.1`:
 
-- `GET /api/luma/status` : Luma joignable ou non, version, mode, scène active ;
-- `POST /api/jobs/{id}/luma` avec `{"mode": "add" | "scene" | "show"}` ;
-- `POST /api/inbox/file` avec `{"path", "name", "origin"}` : chemin absolu
-  d'une vidéo ou d'un GIF ; refusé avec un en-tête `Origin` étranger ou sans
-  `Content-Type: application/json`, pour qu'une page web ne puisse pas y
-  déposer de chemin ;
-- `POST /api/sources/inbox/{id}` : copie (ou conversion en MP4 pour l'aperçu)
-  du fichier reçu dans `sources/` ;
-- `GET /api/storage`, `DELETE /api/jobs/{id}`, `POST /api/sources/cleanup` ;
-- `GET /api/watch` et `POST /api/watch` (`watch.json` dans le dossier de
-  données).
+- `GET /api/luma/status`: whether Luma is reachable, version, mode, active
+  scene;
+- `POST /api/jobs/{id}/luma` with `{"mode": "add" | "scene" | "show"}`;
+- `POST /api/inbox/file` with `{"path", "name", "origin"}`: absolute path of a
+  video or a GIF; refused with a foreign `Origin` header or without
+  `Content-Type: application/json`, so that a web page cannot drop a path
+  there;
+- `POST /api/sources/inbox/{id}`: copy (or conversion to MP4 for the preview)
+  of the received file into `sources/`;
+- `GET /api/storage`, `DELETE /api/jobs/{id}`, `POST /api/sources/cleanup`;
+- `GET /api/watch` and `POST /api/watch` (`watch.json` in the data folder).
 
-`KGO_LUMA_PORT` change le port de Luma (tests) ; par défaut 43129.
+`KGO_LUMA_PORT` changes Luma's port (tests); 43129 by default.
 
-Toute l'API refuse un en-tête `Host` autre que `localhost`, `127.0.0.1` ou
-`[::1]` sur le port de KGO (rebinding DNS), et toute requête `POST` ou `DELETE`
-portant un en-tête `Origin` étranger : une page web ne peut ni changer la
-configuration (chemins des outils), ni lancer, ni supprimer quoi que ce soit.
-Passent l'interface elle-même et les clients sans `Origin` (Luma, Yoru).
-Une extension Chrome (`chrome-extension://…`) n'a droit qu'aux deux envois de
-Kuro : `POST /api/inbox/tiktok` et `POST /api/jobs`. `POST /api/config`,
-`POST /api/tools/ytdlp/update` et `POST /api/watch`, qui désignent un
-exécutable lancé par KGO ou un dossier qu'il convertit, exigent l'en-tête
-`Origin` de KGO : seule son interface peut les appeler.
+The whole API refuses a `Host` header other than `localhost`, `127.0.0.1` or
+`[::1]` on KGO's port (DNS rebinding), and any `POST` or `DELETE` request
+carrying a foreign `Origin` header: a web page can neither change the
+configuration (tool paths), nor start, nor delete anything. The interface
+itself and clients without `Origin` (Luma, Yoru) get through.
+A Chrome extension (`chrome-extension://…`) is only allowed Kuro's two
+uploads: `POST /api/inbox/tiktok` and `POST /api/jobs`. `POST /api/config`,
+`POST /api/tools/ytdlp/update` and `POST /api/watch`, which designate an
+executable that KGO runs or a folder that it converts, require KGO's own
+`Origin` header: only its interface can call them.
 
-`POST /api/inbox/file` refuse (415) un fichier dont le contenu n'est pas une
-vidéo ou un GIF reconnu, même renommé en `.mp4`. Un envoi par `POST /api/jobs`
-est écrit sur le disque pendant sa réception (plus de copie en mémoire) ; trois
-envois au plus en même temps (429 au-delà). Un `inbox.json`, `watch.json` ou
-`config.json` illisible est mis de côté en `<nom>.corrupt-<date>` au lieu
-d'être écrasé.
+`POST /api/inbox/file` refuses (415) a file whose content is not a recognized
+video or GIF, even if renamed to `.mp4`. An upload through `POST /api/jobs` is
+written to disk while it is received (no more in-memory copy); three uploads
+at most at the same time (429 beyond that). An unreadable `inbox.json`,
+`watch.json` or `config.json` is set aside as `<name>.corrupt-<date>` instead
+of being overwritten.
 
-### Ce qui reste à vérifier à la main
+### Still to check by hand
 
-Les tests automatiques encodent de vraies vidéos avec FFmpeg et font
-dialoguer KGO avec une API Luma en simulation. Restent à vérifier en usage
-réel : l'AV1 et le H.265 sur de longues vidéos (temps d'encodage), l'aperçu
-H.265 dans Chrome selon le décodeur matériel, et l'affichage sur le vrai
-Kraken d'une scène créée depuis KGO.
+The automated tests encode real videos with FFmpeg and make KGO talk to a
+simulated Luma API. Still to check in real use: AV1 and H.265 on long videos
+(encoding time), the H.265 preview in Chrome depending on the hardware
+decoder, and the display on the real Kraken of a scene created from KGO.
 
-## Outils optionnels
+## Requirements
 
-- gifski CLI est optionnel. L'application sait l'utiliser en mode Auto si un binaire console est disponible.
-- yt-dlp est nécessaire pour importer un lien TikTok. La recherche TikTok et le mode de secours lorsque yt-dlp échoue utilisent Chrome.
-- Pour l’upscale, installe la version Windows de [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), avec le modèle AnimeVideo-v3. Renseigne le chemin de `realesrgan-ncnn-vulkan.exe` dans `Configuration moteur`.
-- Pour la fluidification, installe RIFE en suivant les indications ci-dessous.
+- The gifski CLI is optional. The application can use it in Auto mode if a console binary is available.
+- yt-dlp is required to import a TikTok link.
+- Real-ESRGAN and RIFE are optional. The tools and models are installed separately.
 
-`config.example.json` donne des exemples de chemins. Les réglages de
-`Configuration moteur` sont enregistrés localement dans `config.json`.
+## Quick profiles
 
-## Profils rapides
+The profile buttons give direct access to the common output modes:
 
-Les boutons de profil donnent directement les modes de sortie courants :
+- `Luma MP4`: 640 x 640 H.264 video for Luma, source FPS up to 60,
+  Real-ESRGAN AI upscaling, no size target (see below);
+- `Luma MP4 AniSD`: same output, cleaned up by AniSD ×2, without RIFE frame
+  interpolation (settings of the October 31, 2026 conversion);
+- `NZXT CAM 32`: 32 MiB target, 60 FPS maximum, no AI upscaling;
+- `NZXT CAM 60`: 60 MiB target, 60 FPS maximum, no AI upscaling;
+- `NZXT CAM illimité` (unlimited): no size limit, 60 FPS, no AI upscaling,
+  best GIF profile;
+- `Vidéo HD`, `Partage 25 Mo` and `WebM léger`: video outputs (see above);
+- `Luma 100`, `Luma 200`, `Luma 250` and `Luma 300`: matching target,
+  60 FPS maximum, Real-ESRGAN AI upscaling and quality priority.
 
-- `Luma MP4`: vidéo H.264 640 x 640 pour Luma, FPS de la source jusqu'à 60,
-  IA d'upscale Real-ESRGAN, sans cible de taille (voir plus bas) ;
-- `Luma MP4 AniSD`: même sortie, nettoyée par AniSD ×2, sans fluidification
-  RIFE (réglages de la conversion du 31 octobre 2026) ;
-- `NZXT CAM 32`: cible 32 MiB, 60 FPS maximum, sans IA d'upscale ;
-- `NZXT CAM 60`: cible 60 MiB, 60 FPS maximum, sans IA d'upscale ;
-- `Vidéo HD`, `Partage 25 Mo` et `WebM léger`: sorties vidéo (voir plus haut) ;
-- `Luma 100`, `Luma 200`, `Luma 250` et `Luma 300`: cible correspondante,
-  60 FPS maximum, IA d'upscale Real-ESRGAN et priorité qualité.
+The detailed settings are grouped under `Paramètres avancés` (Advanced
+settings). They can change the selected profile before the conversion. The
+final output is always at least 640 x 640, even if an old queue or a request
+asks for a lower resolution.
 
-Les réglages précis sont regroupés dans `Paramètres avancés`. Ils peuvent
-modifier le profil choisi avant la conversion. La sortie finale est toujours
-au minimum en 640 x 640, même si une ancienne file ou une requête demande une
-résolution plus basse.
+## MP4 for Luma
 
-## MP4 pour Luma
+Luma also accepts a video as input. It decodes it only once into its Kraken
+cache: the file size therefore does not matter, and the GIF compromises
+(256-colour palette, dithering, lower FPS to meet a MiB target) become
+needless losses. The `MP4 pour Luma` format (`Luma MP4` profile or
+`Paramètres avancés > Format`) replaces the whole loop of GIF attempts with a
+single H.264 pass: 640 x 640, CRF 12, `yuv420p`, AAC audio, at the source FPS
+capped at 60 (never any duplicated frames). AI, cropping and time selection
+apply as for a GIF.
 
-Luma accepte aussi une vidéo en entrée. Il la décode une seule fois vers son
-cache Kraken : la taille du fichier ne compte donc pas, et les compromis du GIF
-(palette de 256 couleurs, tramage, baisse de FPS pour tenir une cible en MiB)
-deviennent des pertes inutiles. Le format `MP4 pour Luma` (profil `Luma MP4`
-ou `Paramètres avancés > Format`) remplace toute la boucle d'essais GIF par une
-seule passe H.264 : 640 x 640, CRF 12, `yuv420p`, audio AAC, au FPS de la
-source plafonné à 60 (jamais d'images dupliquées). L'IA, le recadrage et la
-sélection de temps s'appliquent comme pour un GIF.
+Measured on September 30, 2026 on three clips run through Luma's real
+pipeline (decoding, 640 preparation, RGB565 quantization of the screen):
 
-Mesuré le 30 septembre 2026 sur trois clips passés par le vrai pipeline de Luma
-(décodage, préparation 640, quantification RGB565 de l'écran) :
+- image quality: about 38 dB in MP4 versus 30 to 32 dB for the gifski GIF,
+  the screen ceiling being around 41.5 to 42 dB; file 5 to 6 times smaller;
+- timing: a "60 FPS" GIF made by gifski only stores 20 ms delays and
+  therefore plays at 50 FPS, 20 % slower than the source (FFmpeg, on the other
+  hand, alternates 10 and 20 ms, see "60 FPS" in
+  [Advanced options](#advanced-options)); the MP4 keeps the exact timing;
+- `yuv444p` only gains about 0.5 dB, and Chrome does not play 4:4:4 H.264
+  (the KGO preview would be broken): `yuv420p` is used.
 
-- qualité d'image : environ 38 dB en MP4 contre 30 à 32 dB pour le GIF gifski,
-  le plafond de l'écran étant autour de 41,5 à 42 dB ; fichier 5 à 6 fois plus léger ;
-- timing : un GIF « 60 FPS » fait par gifski ne stocke que des délais de 20 ms
-  et se joue donc à 50 FPS, 20 % plus lentement que la source (FFmpeg, lui,
-  alterne 10 et 20 ms, voir « 60 FPS » plus bas) ; le MP4 garde le timing
-  exact ;
-- `yuv444p` ne gagne qu'environ 0,5 dB, et Chrome ne lit pas le H.264 4:4:4
-  (l'aperçu KGO serait cassé) : `yuv420p` est retenu.
+Measured again on October 31, 2026 on three TikTok clips (240 frames at
+60 FPS, PSNR on the screen after RGB565 reduction, reference: the 640 x 640
+frames given to x264):
 
-Remesuré le 31 octobre 2026 sur trois clips TikTok (240 images à 60 FPS, PSNR
-sur l'écran après réduction RGB565, référence : les images 640 x 640 données à
-x264) :
-
-| CRF | PSNR écran | Taille (Mio par minute) |
+| CRF | Screen PSNR | Size (MiB per minute) |
 |---|---|---|
-| plafond RGB565 | 41,6 à 42,8 dB | — |
-| 4 | 39,8 à 40,7 dB | 72 à 106 |
-| 8 | 39,4 à 40,5 dB | 38 à 62 |
-| **12 (retenu)** | 38,9 à 40,1 dB | 19 à 38 |
-| 16 | 38,1 à 39,6 dB | 10 à 25 |
+| RGB565 ceiling | 41.6 to 42.8 dB | — |
+| 4 | 39.8 to 40.7 dB | 72 to 106 |
+| 8 | 39.4 to 40.5 dB | 38 to 62 |
+| **12 (chosen)** | 38.9 to 40.1 dB | 19 to 38 |
+| 16 | 38.1 to 39.6 dB | 10 to 25 |
 
-Descendre sous CRF 12 ne gagne que 0,4 à 0,9 dB, invisible à l'œil, pour un
-fichier 2 à 4 fois plus gros : CRF 12 reste. Même à CRF 4, il reste environ
-2 dB jusqu'au plafond ; le 4:2:0 n'en explique qu'environ 0,5 dB (mesure du
-30 septembre), le reste n'a pas été attribué.
+Going below CRF 12 only gains 0.4 to 0.9 dB, invisible to the eye, for a file
+2 to 4 times larger: CRF 12 stays. Even at CRF 4, about 2 dB remain up to the
+ceiling; 4:2:0 only accounts for about 0.5 dB of it (September 30
+measurement), the rest has not been attributed.
 
-Il n'y a plus de limite de durée, ni dans KGO ni dans Luma (avant le
-31 octobre 2026 : 120 s). Un long clip coûte surtout du temps d'IA et de
-l'espace disque dans le cache Kraken de Luma, environ 10 Mo par seconde à
-60 FPS.
+There is no longer any duration limit, neither in KGO nor in Luma (before
+October 31, 2026: 120 s). A long clip mostly costs AI time and disk space in
+Luma's Kraken cache, about 10 MB per second at 60 FPS.
 
-Sur le vrai Kraken (essai supervisé de Luma, 31 octobre 2026), un MP4 pour Luma
-« 60 FPS » s'affiche à **30,7 FPS** : c'est le plafond du protocole USB de
-l'écran (25 à 35 FPS selon le contenu, NZXT CAM compris). Le timing reste exact,
-Luma saute simplement les images en trop ; un GIF ne fait pas mieux.
+On the real Kraken (supervised Luma test, October 31, 2026), a "60 FPS" MP4
+for Luma is displayed at **30.7 FPS**: this is the ceiling of the screen's USB
+protocol (25 to 35 FPS depending on the content, NZXT CAM included). The
+timing stays exact, Luma simply skips the extra frames; a GIF does no better.
 
-## Options avancees
+## Advanced options
 
-- Source web: colle un lien TikTok et ajoute-le a la file. L'application prepare aussitot un MP4 local avec yt-dlp, puis tu peux le previsualiser, le couper et le cadrer avant de lancer la conversion.
-- Extrait: renseigne un debut et/ou une fin en secondes pour convertir seulement une partie de la video.
-- Timeline: deplace les poignees de debut/fin, navigue dans le MP4 et lis uniquement la selection en boucle avant la conversion. Le son est actif par defaut ; le bouton haut-parleur a cote de Lecture/Pause permet de le couper ou de le reactiver pour les apercus suivants dans la page. Le curseur Volume place sous les boutons regle le niveau de l'apercu : le volume et l'etat muet sont memorises dans le navigateur et repris tels quels au lancement suivant, meme apres un redemarrage. Si le navigateur bloque la lecture automatique avec son, clique sur Lecture. Les GIFs exportes restent sans son.
-- Cadrage: ajuste le zoom et le deplacement horizontal/vertical du recadrage carre.
-- Apercu temps reel: le mode Recadrer/Bandes, le zoom et la position sont reproduits directement dans la simulation Kraken.
-- Estimation: l'interface estime la difficulte a partir de la duree selectionnee, du FPS max et de la limite cible (32, 60, 100, 200, 250 ou 300 MiB). Elle donne aussi la durée de conversion attendue, d'après la médiane des conversions terminées semblables de l'historique (même amélioration et même IA, même fluidification, GIF ou vidéo) ; sans conversion semblable, elle n'en affiche pas.
-- 60 FPS: c'est la valeur par defaut de tous les profils. Un GIF ne stocke ses delais qu'en centiemes de seconde : FFmpeg alterne donc 20, 10 et 20 ms, ce qui fait exactement 60 FPS en moyenne (Luma accepte les delais de 10 ms). gifski, lui, releve tout delai sous 20 ms a 20 ms : ses GIF « 60 FPS » se jouaient a 50 FPS (49,97 FPS mesures sur quatre GIF du 29 octobre 2026). Depuis le 31 octobre 2026, KGO remet ensuite la timeline exacte dans le GIF (20, 10, 20 ms...) quand toutes ses images ont garde 20 ms ; sinon il le laisse tel quel. Si la cible en MiB ne tient pas, l'optimiseur baisse le FPS de lui-meme.
+- Web source: paste a TikTok link and add it to the queue. The application immediately prepares a local MP4 with yt-dlp, then you can preview, trim and frame it before starting the conversion.
+- Excerpt: enter a start and/or an end in seconds to convert only part of the video.
+- Timeline: move the start/end handles, browse the MP4 and play only the selection in a loop before the conversion. Sound is on by default; the speaker button next to Play/Pause mutes or unmutes it for the following previews in the page. The Volume slider below the buttons sets the preview level: the volume and the muted state are remembered in the browser and restored as they were at the next launch, even after a restart. If the browser blocks autoplay with sound, click Play. Exported GIFs stay silent.
+- Framing: adjust the zoom and the horizontal/vertical offset of the square crop.
+- Real-time preview: the `Recadrer`/`Bandes` mode (Crop/Bars), the zoom and the position are reproduced directly in the Kraken simulation.
+- Estimate: the interface estimates the difficulty from the selected duration, the max FPS and the target limit (32, 60, 100, 200, 250 or 300 MiB). It also gives the expected conversion time, based on the median of similar finished conversions in the history (same enhancement and same AI, same frame interpolation, GIF or video); without a similar conversion, it shows none.
+- 60 FPS: this is the default value of every profile. A GIF only stores its delays in hundredths of a second: FFmpeg therefore alternates 20, 10 and 20 ms, which makes exactly 60 FPS on average (Luma accepts 10 ms delays). gifski, on the other hand, raises any delay under 20 ms to 20 ms: its "60 FPS" GIFs played at 50 FPS (49.97 FPS measured on four GIFs from October 29, 2026). Since October 31, 2026, KGO then writes the exact timeline back into the GIF (20, 10, 20 ms...) when all its frames kept 20 ms; otherwise it leaves it as is. If the MiB target cannot be met, the optimizer lowers the FPS on its own.
 
 ## Notes
 
-Le GIF est un format lourd. Pour tenir sous 32 MiB ou 60 MiB, l'application essaie plusieurs profils en gardant d'abord une sortie carree propre, puis en baissant progressivement le framerate et le nombre de couleurs. La resolution de rendu ne descend jamais sous 640 x 640.
+GIF is a heavy format. To stay under 32 MiB or 60 MiB, the application tries several profiles, first keeping a clean square output, then gradually lowering the frame rate and the number of colours. The render resolution never goes below 640 x 640.
 
-Quand un essai depasse la limite, l'application estime directement le FPS utile avec le ratio cible / taille obtenue, puis teste seulement quelques valeurs autour de cette estimation. Par exemple, si 30 FPS donne 60.65 MiB pour une cible 60 MiB, elle va tester autour de 29 FPS au lieu de descendre lentement.
+When an attempt exceeds the limit, the application directly estimates the useful FPS from the target / obtained size ratio, then only tests a few values around that estimate. For example, if 30 FPS gives 60.65 MiB for a 60 MiB target, it tests around 29 FPS instead of slowly stepping down.
 
-Apres le premier GIF valide, un budget de polissage separe reste disponible pour augmenter couleurs, qualite, resolution ou FPS. L'application vise la zone haute sous la limite tout en conservant le candidat juge le plus qualitatif.
+After the first valid GIF, a separate polishing budget remains available to increase colours, quality, resolution or FPS. The application aims for the upper range under the limit while keeping the candidate judged to have the best quality.
 
-Plusieurs MP4 et liens TikTok peuvent etre ajoutes dans la meme file. Chaque
-entrée reçoit un numéro fixe (`#001`, `#002`, etc.) qui ne change pas quand tu
-réordonnes la file. Glisse une ligne pour la déplacer, ou utilise `✎` (ou un
-double-clic sur son nom) pour lui donner un nom personnalisé. Clique une ligne
-pour prévisualiser cette source et régler son extrait/cadrage ; le bouton `▶`
-convertit une seule entrée et `Convertir la file` traite les entrées en attente
-dans l'ordre. `Même mode pour tous` copie les réglages de l'entrée active sur
-toute la file, sauf l'extrait (début/fin), propre à chaque vidéo. Une nouvelle
-entrée reprend de même le mode courant mais part de la vidéo entière, et un
-extrait qui dépasse la durée de sa vidéo est ramené à la vidéo entière au
-chargement. Une file en cours peut être mise en pause après l'élément
-actuel, puis reprise ; une erreur est relancée automatiquement jusqu'à trois
-tentatives au total.
+Several MP4 files and TikTok links can be added to the same queue. Each
+entry gets a fixed number (`#001`, `#002`, etc.) that does not change when you
+reorder the queue. Drag a row to move it, or use the pencil button (or
+double-click its name) to give it a custom name. Click a row to preview that
+source and set its excerpt/framing; the play button converts a single entry
+and `Convertir la file` (Convert the queue) processes the waiting entries in
+order. `Même mode pour tous` (Same mode for all) copies the active entry's
+settings to the whole queue, except the excerpt (start/end), which is specific
+to each video. A new entry likewise takes the current mode but starts from the
+whole video, and an excerpt that goes beyond its video's duration is reset to
+the whole video on load. A running queue can be paused after the current item,
+then resumed; an error is retried automatically up to three attempts in total.
 
-La file du navigateur est conservée localement (métadonnées dans le stockage
-local, fichiers MP4 dans IndexedDB) afin de retrouver les entrées après une
-réouverture de KGO. Les conversions créées côté serveur gardent en plus leur
-numéro, leur position et leur lot horodaté dans `jobs/<id>/job.json`.
+The browser queue is kept locally (metadata in local storage, MP4 files in
+IndexedDB) so the entries can be found again after reopening KGO. The
+conversions created on the server side also keep their number, their position
+and their timestamped batch in `jobs/<id>/job.json`.
 
-Une entrée convertie reste dans la file pendant la session (bouton `↻` pour la
-reconvertir), puis en est retirée à la réouverture suivante de KGO : la file ne
-garde que ce qui reste à faire, et le GIF terminé se retrouve dans l'historique.
-Les entrées en attente, en erreur ou dont le fichier est à resélectionner sont
-conservées.
+A converted entry stays in the queue during the session (refresh button to
+convert it again), then is removed from it the next time KGO is opened: the
+queue only keeps what is left to do, and the finished GIF can be found in the
+history. Entries that are waiting, in error or whose file must be selected
+again are kept.
 
-L'historique regroupe les conversions d'un même lancement sous une `File du
-date et heure précise`. Clique le groupe pour dérouler ses GIFs et retrouver
-chaque numéro. Le panneau d'aperçu reste collé à droite sur grand écran ; un
-aperçu historique affiche le GIF final et, quand la source originale existe,
-le bouton `Source` donne accès à la timeline et au volume. Le GIF lui-même
-reste muet, comme tout GIF exporté.
+The history groups the conversions of a single run under a `File du` (Queue
+of) heading with the exact date and time. Click the group to expand its GIFs
+and find each number. The preview panel stays pinned to the right on a large
+screen; a history preview shows the final GIF and, when the original source
+exists, the `Source` button gives access to the timeline and the volume. The
+GIF itself stays silent, like every exported GIF.
 
-Sur une entrée qui a encore sa vidéo d'origine, `Reconvertir la source` ajoute
-cette vidéo entière à la file au format `MP4 pour Luma`. Tu peux
-choisir un autre format ou ajuster l'extrait avant de lancer la conversion.
+On an entry that still has its original video, `Reconvertir la source` adds
+that whole video to the queue in the `MP4 pour Luma` format. You can
+pick another format or adjust the excerpt before starting the conversion.
 
-Quand Luma est lance, le bouton `Ajouter a Luma` importe directement un GIF
-ou un MP4 termine dans sa bibliotheque Medias. Le bouton attend la copie, la miniature et
-la preparation Kraken avant de confirmer l'ajout. L'echange reste strictement
-local entre KGO et `127.0.0.1:43129`.
+When Luma is running, the `Ajouter à Luma` (Add to Luma) button imports a
+finished GIF or MP4 directly into its Media library. The button waits for the
+copy, the thumbnail and the Kraken preparation before confirming the addition.
+The exchange stays strictly local between KGO and `127.0.0.1:43129`.
 
-Si Luma est fermé au moment d'un envoi automatique (`Après la conversion`),
-l'envoi reste « en attente » dans le `job.json` et part dès que Luma répond :
-KGO vérifie toutes les 15 s, et reprend au lancement les envois laissés en
-attente. Les conversions faites avant ce changement gardent leur erreur ; le
-bouton `Ajouter a Luma` de l'historique les envoie.
+If Luma is closed when an automatic send happens (`Après la conversion`), the
+send stays « en attente » (pending) in the `job.json` and goes out as soon as
+Luma responds: KGO checks every 15 s, and on startup resumes the sends left
+pending. Conversions made before this change keep their error; the history's
+`Ajouter à Luma` button sends them.
 
-## Boite d'entree Kuro
+## Kuro inbox
 
-Cette intégration utilise Kuro et Yoru, des projets séparés de KGO. Tu peux
-importer un lien TikTok directement dans KGO.
+This integration uses Kuro and Yoru, which are separate projects. You can
+also import TikTok links directly in KGO.
 
-Depuis une fiche Kuro marquee `J'aime`, Yoru peut proposer des edits TikTok
-publics. Kuro peut aussi ajouter directement une video TikTok avec son bouton
-discret `+ KGO`. Le lien est garde dans la petite file locale de Kuro si KGO est
-ferme, puis transmis automatiquement a l'ouverture de l'interface. Quand KGO
-est deja lance, l'envoi arrive directement dans sa boite d'entree locale sur
-`127.0.0.1:4130`.
+From a Kuro entry marked `J'aime` (Like), Yoru can suggest public TikTok
+edits. Kuro can also add a TikTok video directly with its discreet `+ KGO`
+button. The link is kept in Kuro's small local queue if KGO is closed, then
+sent automatically when the interface opens. When KGO is already running, the
+upload goes straight into its local inbox on `127.0.0.1:4130`.
 
-Le lien reste persistant dans `inbox.json` cote KGO : il n'est retire qu'apres
-que KGO a reussi a telecharger et preparer la source dans sa file.
+The link persists in `inbox.json` on the KGO side: it is only removed after
+KGO has successfully downloaded and prepared the source in its queue.
 
-Kuro et Yoru ne telechargent aucune video. KGO valide a nouveau le domaine
-TikTok, utilise son flux yt-dlp/Chrome isole existant et conserve les reglages
-de cadrage et de qualite sous le controle de l'utilisateur. L'etape
-`Ajouter a Luma` reste separee et n'applique aucun profil materiel.
+Kuro and Yoru do not download any video. KGO validates the TikTok domain
+again, uses its existing isolated yt-dlp/Chrome flow and keeps the framing and
+quality settings under the user's control. The `Ajouter à Luma` step stays
+separate and applies no hardware profile.
 
-Contrat local :
+Local contract:
 
-- `POST /api/search/tiktok` recoit une requete Yoru bornee et une limite de
-  1 a 8. KGO charge la recherche dans un profil Chrome headless temporaire,
-  extrait uniquement les URLs `/@createur/video/{id}`, supprime le profil et
-  garde le resultat en memoire 15 minutes. Cette etape ne telecharge rien ;
-- `POST /api/inbox/tiktok` recoit `url`, `contextTitle`, `candidateTitle` et
-  `candidateId`. Seuls les domaines TikTok HTTP(S) sont acceptes ;
-- `GET /api/inbox` retourne les liens en attente, bornes aux 100 derniers ;
-- `DELETE /api/inbox/{id}` acquitte un lien apres preparation reussie ;
-- un meme URL deja en attente est deduplique et retourne avec
+- `POST /api/search/tiktok` receives a bounded Yoru query and a limit from
+  1 to 8. KGO loads the search in a temporary headless Chrome profile,
+  extracts only the `/@creator/video/{id}` URLs, deletes the profile and
+  keeps the result in memory for 15 minutes. This step downloads nothing;
+- `POST /api/inbox/tiktok` receives `url`, `contextTitle`, `candidateTitle` and
+  `candidateId`. Only HTTP(S) TikTok domains are accepted;
+- `GET /api/inbox` returns the pending links, capped at the last 100;
+- `DELETE /api/inbox/{id}` acknowledges a link after successful preparation;
+- a URL that is already pending is deduplicated and returned with
   `duplicate: true`.
 
-La boite d'entree est locale, sans authentification reseau, car le serveur
-ecoute exclusivement sur `127.0.0.1`. Elle ne doit pas etre exposee sur le LAN.
+The inbox is local, without network authentication, because the server
+listens exclusively on `127.0.0.1`. It must not be exposed on the LAN.
 
-Chaque conversion ecrit un petit `job.json` dans son dossier. L'historique peut donc retrouver les GIFs termines apres redemarrage. Le bouton `Nettoyer` supprime les conversions terminees et leurs fichiers locaux dans `jobs/`.
+Each conversion writes a small `job.json` in its folder. The history can therefore find finished GIFs after a restart. The `Nettoyer` (Clean up) button deletes finished conversions and their local files in `jobs/`.
 
-Pour utiliser un vrai gifski CLI, renseigne son chemin dans le panneau `Configuration moteur` de l'interface. Le CLI officiel peut recevoir un flux FFmpeg, donc l'application lui enverra des images preparees par FFmpeg au lieu de lui demander d'ouvrir directement le MP4.
+To use a real gifski CLI, enter its path in the `Configuration moteur` (Engine configuration) panel of the interface. The official CLI can receive an FFmpeg stream, so the application sends it frames prepared by FFmpeg instead of asking it to open the MP4 directly.
 
-Pour utiliser les liens TikTok, renseigne aussi le chemin `yt-dlp.exe` dans le meme panneau si l'application ne le detecte pas automatiquement. Les liens sont acceptes uniquement depuis un domaine TikTok.
+To use TikTok links, also enter the `yt-dlp.exe` path in the same panel if the application does not detect it automatically. Links are only accepted from a TikTok domain.
 
-TikTok casse régulièrement les anciennes versions de yt-dlp. Sous son chemin,
-`Configuration moteur` affiche la date de la version utilisée (en orange au-delà
-de 30 jours) et le bouton `Mettre à jour yt-dlp` lance sa propre mise à jour
-(`yt-dlp -U`, même canal stable ou nightly). Elle remplace l'exécutable en place,
-donc un `yt-dlp.exe` rangé dans un dossier protégé (Program Files) ou installé
-avec pip ne peut pas se mettre à jour ainsi : le message l'indique. Quand un lien
-TikTok échoue avec un yt-dlp trop ancien, l'erreur propose la mise à jour.
-Routes : `GET /api/tools/ytdlp` et `POST /api/tools/ytdlp/update`.
-## Moteurs d’amélioration IA
+TikTok regularly breaks old versions of yt-dlp. Below its path,
+`Configuration moteur` shows the date of the version in use (in orange beyond
+30 days) and the `Mettre à jour yt-dlp` (Update yt-dlp) button runs its own
+update (`yt-dlp -U`, same stable or nightly channel). It replaces the
+executable in place, so a `yt-dlp.exe` stored in a protected folder (Program
+Files) or installed with pip cannot update itself this way: the message says
+so. When a TikTok link fails with a yt-dlp that is too old, the error offers
+the update.
+Routes: `GET /api/tools/ytdlp` and `POST /api/tools/ytdlp/update`.
 
-Dans Paramètres avancés → Amélioration → IA Anime, le menu Moteur IA permet
-de choisir APISR ×2, AniSD ×2 ou Real-ESRGAN. Le choix est conservé par entrée de file.
-Les anciens réglages continuent d'utiliser Real-ESRGAN. APISR et AniSD
-nécessitent un runtime CUDA et des scripts d’intégration locaux qui ne sont
-pas fournis dans le dépôt public.
+## AI enhancement engines
 
-AniSD ×2 (« fidèle max », ajouté le 29 octobre 2026) nettoie la compression sans
-redessiner les traits, là où APISR les reconstruit. Il passe par TensorRT : environ
-1,6 fois plus lent qu'APISR, et le premier usage prépare le moteur pour la carte
-(environ 45 s).
+In `Paramètres avancés → Amélioration → IA Anime` (Advanced settings →
+Enhancement → Anime AI), the `Moteur IA` (AI engine) menu lets you choose
+APISR ×2, AniSD ×2 or Real-ESRGAN. The choice is kept per queue entry.
+Older settings keep using Real-ESRGAN. APISR and AniSD require a CUDA runtime
+and local integration scripts that are not provided in the public repository.
 
-Comparer les IA : le bouton « Comparer les IA » (vidéo active de la file : fichier
-ou lien TikTok) et le même bouton sur une ligne de l'historique génèrent une version
-par moteur disponible (sans IA, Real-ESRGAN, APISR, AniSD), avec les réglages
-courants. Le nom du moteur est incrusté en bas à gauche de chaque sortie, après
-l'IA ; les versions sont traitées une par une dans un lot « Comparaison IA ».
-Depuis l'historique, l'extrait (début/fin) de l'ancienne conversion n'est pas repris.
+AniSD ×2 ("maximum fidelity", added on October 29, 2026) cleans up compression
+without redrawing the lines, whereas APISR reconstructs them. It runs through
+TensorRT: about 1.6 times slower than APISR, and the first use builds the
+engine for the graphics card (about 45 s).
 
-Le comparateur s'ouvre à la fin d'une comparaison, et depuis l'historique avec
-« Côte à côte » sur le lot « Comparaison IA ». Toutes les versions suivent une
-horloge commune : les GIF sont décodés avec leurs délais réels (Chrome ou Edge,
-`ImageDecoder`), les vidéos recalées dessus. Deux dispositions : `Rideau` (deux
-versions superposées, glisser sur l'image pour déplacer la séparation) et
-`Grille` (jusqu'à quatre). Espace lecture, ← → une image, Z zoom ×2 puis ×4 en
-pixels réels, centré sous la souris. Chaque version affiche ses FPS et sa taille.
+Comparing AIs: the « Comparer les IA » (Compare AIs) button (active video in
+the queue: file or TikTok link) and the same button on a history row generate
+one version per available engine (no AI, Real-ESRGAN, APISR, AniSD), with the
+current settings. The engine name is burned into the bottom left of each
+output, after the AI; the versions are processed one at a time in a
+« Comparaison IA » (AI comparison) batch. From the history, the excerpt
+(start/end) of the old conversion is not reused.
 
-## Fluidification RIFE (31 octobre 2026)
+The comparison viewer opens at the end of a comparison, and from the history
+with « Côte à côte » (Side by side) on the « Comparaison IA » batch. All
+versions follow a shared clock: GIFs are decoded with their real delays
+(Chrome or Edge, `ImageDecoder`), videos are synced to it. Two layouts:
+`Rideau` (Curtain: two versions on top of each other, drag on the image to
+move the split) and `Grille` (Grid: up to four). Space play, ← → one frame,
+Z zoom ×2 then ×4 in real pixels, centred under the mouse. Each version shows
+its FPS and its size.
 
-`Paramètres avancés → Amélioration → Fluidifier (RIFE)` invente les images
-manquantes jusqu'aux `FPS max` (60 au plus), avec ou sans IA Anime (après elle :
-moins d'images à agrandir). L'anime est souvent animé « en deux » ou « en trois »
-(un dessin tenu 2 ou 3 images) : KGO retire d'abord ces doublons (`mpdecimate`),
-puis RIFE crée les étapes entre deux dessins proches, aux instants exacts de la
-cadence visée. Deux dessins séparés de plus de 0,15 s (une pose) ou par un
-changement de plan (`scdet`, score ≥ 10) restent tels quels, sans fondu.
-Les exports vidéo conservent le son par défaut, y compris après l'IA et RIFE.
+## RIFE frame interpolation (October 31, 2026)
 
-Décompresse l’[archive Windows de rife-ncnn-vulkan 20221029](https://github.com/nihui/rife-ncnn-vulkan/releases/tag/20221029)
-dans `tools/rife/`. Ce dossier doit contenir directement
-`rife-ncnn-vulkan.exe`, ses DLL et le dossier du modèle `rife-v4.6/`.
-Sur une RTX 4070 Ti SUPER : environ 110 images
-générées par seconde. Mesuré sur une mire « en deux » à 24 FPS : 120 images à
-60 FPS dont plus de 100 différentes, contre 24 dessins à l'origine. Le rendu sur
-un vrai anime est une affaire de goût : la version `+ RIFE` du comparateur est
-faite pour en juger.
+`Paramètres avancés → Amélioration → Fluidifier (RIFE)` invents the missing
+frames up to `FPS max` (60 at most), with or without Anime AI (after it: fewer
+frames to upscale). Anime is often animated "on twos" or "on threes" (one
+drawing held for 2 or 3 frames): KGO first removes these duplicates
+(`mpdecimate`), then RIFE creates the steps between two close drawings, at the
+exact instants of the target frame rate. Two drawings separated by more than
+0.15 s (a pose) or by a shot change (`scdet`, score ≥ 10) stay as they are,
+without a crossfade.
+Video exports keep the sound by default, including after AI and RIFE.
 
-Pour isoler des tests, définir `KGO_DATA_DIR` vers un dossier dédié avant de
-lancer le serveur. Cette variable déplace jobs, sources et boîte Kuro, sans
-changer le répertoire du code ni les réglages outils.
+Extract the [rife-ncnn-vulkan 20221029 Windows archive](https://github.com/nihui/rife-ncnn-vulkan/releases/tag/20221029)
+into `tools/rife/`. Place `rife-ncnn-vulkan.exe`, its DLLs and the
+`rife-v4.6/` model folder directly inside that directory.
 
-Un outil (FFmpeg, gifski, IA, RIFE) qui n'écrit plus rien pendant 20 minutes
-est arrêté, avec tout ce qu'il a lancé, pour libérer la file ; yt-dlp l'est
-après 3 minutes. `KGO_TOOL_IDLE_TIMEOUT_MS` change le premier délai (0 : jamais).
-Fermer KGO (Ctrl+C) arrête la conversion en cours : elle apparaît « Interrompue »
-au lancement suivant, qui supprime aussi les fichiers temporaires orphelins.
+On an RTX 4070 Ti SUPER, RIFE generated about 110 frames per second.
+Measured on a test pattern animated "on twos" at 24 FPS: 120 frames at
+60 FPS, more than 100 of them distinct, versus 24 drawings originally. The
+result on real anime is a matter of taste: the `+ RIFE` version in the
+comparison viewer is there to judge it.
+
+To isolate tests, set `KGO_DATA_DIR` to a dedicated folder before starting
+the server. This variable moves jobs, sources and the Kuro inbox, without
+changing the code directory or the tool settings.
+
+A tool (FFmpeg, gifski, AI, RIFE) that writes nothing for 20 minutes is
+stopped, along with everything it started, to free the queue; yt-dlp is
+stopped after 3 minutes. `KGO_TOOL_IDLE_TIMEOUT_MS` changes the first delay
+(0: never). Closing KGO (Ctrl+C) stops the running conversion: it shows up as
+« Interrompue » (interrupted) at the next launch, which also deletes orphaned
+temporary files.
