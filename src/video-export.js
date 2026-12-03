@@ -57,7 +57,7 @@ function normalizeVideoOptions(options = {}) {
     size: VIDEO_SIZES.includes(String(options.videoSize)) ? String(options.videoSize) : "1080",
     quality: ["high", "balanced", "small"].includes(options.videoQuality) ? options.videoQuality : "high",
     targetMiB: Number.isFinite(target) && target >= 1 && target <= 4000 ? target : null,
-    audio: options.videoAudio === "keep" ? "keep" : "remove"
+    audio: options.videoAudio === "remove" ? "remove" : "keep"
   };
 }
 
@@ -87,7 +87,7 @@ function buildOutputName(baseName, video, fps, sizeLabel) {
   return `${baseName}-${frame}-${sizeLabel}-${Math.round(fps)}fps-${video.codec}.${codec.extension}`;
 }
 
-function buildEncodeArgs({ video, inputArgs, inputPath, filter, fps, audio, bitrateKbps, pass, passLog, output }) {
+function buildEncodeArgs({ video, inputArgs, inputPath, audioInput, filter, fps, audio, bitrateKbps, pass, passLog, output }) {
   const codec = VIDEO_CODECS[video.codec];
   const rate = bitrateKbps
     ? ["-b:v", `${bitrateKbps}k`, ...(video.codec === "h264" || video.codec === "hevc"
@@ -107,16 +107,20 @@ function buildEncodeArgs({ video, inputArgs, inputPath, filter, fps, audio, bitr
     passArgs.push("-x265-params", "log-level=error");
   }
   const firstPass = pass === 1;
+  const includeAudio = audio && !firstPass;
+  const separateAudio = includeAudio && audioInput;
   return [
     "-hide_banner", "-loglevel", "warning", "-nostats", "-progress", "pipe:1", "-y",
     ...inputArgs,
     "-i", inputPath,
+    ...(separateAudio ? [...audioInput.args, "-i", audioInput.path] : []),
+    "-map", "0:v:0",
     "-vf", `${filter},fps=${fps}`,
     "-c:v", codec.encoder,
     ...codec.args,
     ...rate,
     ...passArgs,
-    ...(audio && !firstPass ? codec.audio : ["-an"]),
+    ...(includeAudio ? ["-map", separateAudio ? "1:a:0?" : "0:a:0?", ...codec.audio] : ["-an"]),
     ...(firstPass ? ["-f", codec.extension === "mp4" ? "mp4" : "webm", "NUL"] : [output])
   ];
 }
@@ -124,7 +128,7 @@ function buildEncodeArgs({ video, inputArgs, inputPath, filter, fps, audio, bitr
 async function encodeVideo(context, inputPath, jobDir, options = {}) {
   const {
     tools, runTool, onProgress, inputArgs, durationSeconds, sourceFps, maxFps,
-    squareFilter, preFilters = [], watermarkFilter = null, baseName, hasAudio, progressStart = 8,
+    squareFilter, preFilters = [], watermarkFilter = null, baseName, hasAudio, audioInput, progressStart = 8,
     probeDimensions = null
   } = context;
   const video = normalizeVideoOptions(options);
@@ -168,7 +172,7 @@ async function encodeVideo(context, inputPath, jobDir, options = {}) {
       message: `${codec.label} : ${label}`
     });
     await runTool(tools.ffmpegPath, buildEncodeArgs({
-      video, inputArgs, inputPath, filter, fps, audio, bitrateKbps, pass, passLog, output: workingPath
+      video, inputArgs, inputPath, audioInput, filter, fps, audio, bitrateKbps, pass, passLog, output: workingPath
     }), {
       cwd: jobDir,
       onStdout: (text) => {

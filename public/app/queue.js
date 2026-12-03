@@ -10,7 +10,7 @@ import { formatBytes } from "./util.js";
 import { readJsonResponse } from "./api.js";
 import { createIcon } from "./icons.js";
 import {
-  applyEditorSettings, getDefaultItemSettings, getItemSettings, outputLabel,
+  applyDefaultEditorSettings, applyEditorSettings, getItemSettings, outputLabel,
   saveActiveItemSettings
 } from "./settings.js";
 import { loadVideoSource, setPlaceholderText, showFinalGif, showPreview } from "./preview.js";
@@ -74,7 +74,7 @@ export function selectQueueItem(itemOrId) {
 
   if (!item) {
     state.activeQueueId = null;
-    applyEditorSettings(getDefaultItemSettings());
+    applyDefaultEditorSettings();
     showQueuePreview(null);
     persistQueueState();
     renderQueue();

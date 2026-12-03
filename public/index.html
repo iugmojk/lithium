@@ -121,13 +121,10 @@
 
             <section class="profile-panel" aria-labelledby="profileHeading">
               <div class="profile-head">
-                <div>
-                  <p class="eyebrow">Profils</p>
-                  <h2 id="profileHeading">Choisir un mode</h2>
-                </div>
-                <span class="profile-note">Sortie toujours au moins en 640 × 640</span>
+                <h2 id="profileHeading">Profils MP4</h2>
+                <button class="ghost-button" id="toggleProfilesButton" type="button" aria-expanded="true" aria-controls="profileChoices customProfiles">Masquer les profils</button>
               </div>
-              <div class="profile-grid">
+              <div class="profile-grid" id="profileChoices">
                 <button type="button" class="profile-button" data-preset="nzxt32" aria-pressed="false">
                   <strong>NZXT CAM 32</strong>
                   <span>32 MiB · 60 FPS</span>
@@ -185,7 +182,7 @@
                 </button>
                 <button type="button" class="profile-button video-profile" data-preset="webmLight" aria-pressed="false">
                   <strong>WebM léger</strong>
-                  <span>VP9 · 720p · muet</span>
+                  <span>VP9 · 720p</span>
                   <small>Fichier compact pour le web</small>
                 </button>
               </div>
@@ -245,7 +242,7 @@
                   <input name="videoTargetMiB" id="videoTargetMiB" type="number" min="1" max="4000" step="1" placeholder="libre">
                 </label>
                 <label class="toggle-row">
-                  <input type="checkbox" name="videoAudio" value="keep" id="videoAudio">
+                  <input type="checkbox" name="videoAudio" value="keep" id="videoAudio" checked>
                   <span>Garder le son</span>
                 </label>
               </div>
@@ -477,7 +474,7 @@
                   <input type="checkbox" name="interpolation" value="rife" id="interpolationToggle">
                   <span>Fluidifier (RIFE)</span>
                 </label>
-                <p class="enhancement-hint" id="interpolationHint" hidden>RIFE invente les images entre deux dessins proches, jusqu'aux FPS max. Les poses et les changements de plan restent nets ; le son est retiré.</p>
+                <p class="enhancement-hint" id="interpolationHint" hidden>RIFE invente les images entre deux dessins proches, jusqu'aux FPS max. Les poses et les changements de plan restent nets.</p>
                 <p class="enhancement-hint" id="enhancementHint">Aucun traitement supplémentaire.</p>
                 <a class="enhancement-hint" href="/ai-comparison/index.html" target="_blank" rel="noopener">Voir les essais comparatifs des moteurs</a>
               </fieldset>
@@ -706,7 +703,7 @@
 
                 <div class="volume-row">
                   <label class="volume-label" for="volumeSlider">Volume</label>
-                  <input class="volume-slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Volume de la source">
+                  <input class="volume-slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="100" aria-label="Volume de l'aperçu">
                   <span class="volume-value" id="volumeValue">100 %</span>
                 </div>
               </section>

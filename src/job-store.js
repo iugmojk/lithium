@@ -1,10 +1,12 @@
 // Registre des conversions en mémoire, fiches job.json et historique, et
 // fichiers d'une conversion (source, résultat, ouverture dans l'Explorateur).
-const { spawn } = require("child_process");
+const { execFile, spawn } = require("child_process");
+const { promisify } = require("util");
 const fs = require("fs/promises");
 const fsSync = require("fs");
 const path = require("path");
-const { normalizeOutputFormat } = require("./encoder");
+const { findExecutable, normalizeOutputFormat } = require("./encoder");
+const { findOriginalTikTokUrl, restoreHistoryTikTokUrls } = require("./history-tiktok");
 const { writeJsonAtomic } = require("./json-file");
 const { JOBS_DIR } = require("./constants");
 const { toSavedFields } = require("./conversion-fields");
@@ -14,6 +16,7 @@ const { isSafeJobId } = require("./names");
 
 const JOB_RETENTION_MS = 6 * 60 * 60 * 1000;
 const JOB_MANIFEST = "job.json";
+const execFileAsync = promisify(execFile);
 
 const jobs = new Map();
 
@@ -28,6 +31,7 @@ function toPublicJob(job) {
     inputName: job.inputName,
     inputUrl: job.inputName ? `/api/jobs/${job.id}/input` : null,
     sourceType: job.sourceType,
+    sourceUrl: findOriginalTikTokUrl(job),
     targetMiB: job.targetMiB,
     outputFormat: job.outputFormat || normalizeOutputFormat(job.fields?.outputFormat),
     accountName: job.accountName,
@@ -71,6 +75,7 @@ function toHistoryEntry(job) {
     inputName: publicJob.inputName,
     inputUrl: publicJob.inputUrl,
     sourceType: publicJob.sourceType,
+    sourceUrl: publicJob.sourceUrl,
     accountName: publicJob.accountName,
     accountSlug: publicJob.accountSlug,
     targetMiB: publicJob.targetMiB,
@@ -262,6 +267,7 @@ async function listJobHistory() {
 
 async function handleListJobs(req, res) {
   const history = await listJobHistory();
+  await restoreHistoryTikTokUrls(history, resolveJobInput);
   sendJson(res, 200, { ok: true, jobs: history });
 }
 
@@ -344,6 +350,36 @@ async function handleJobInput(req, res, jobId) {
   }
 
   await serveVideoFile(req, res, filePath);
+}
+
+async function handleJobThumbnail(_req, res, jobId) {
+  const jobDir = resolveJobDir(jobId);
+  if (!jobDir) return sendText(res, 404, "Not found");
+  const job = jobs.get(jobId)
+    || await readJsonFile(path.join(jobDir, JOB_MANIFEST))
+    || await getLegacyHistoryEntry(jobId, jobDir);
+  const output = resolveCompletedOutput(job);
+  const stat = output && await fs.stat(output).catch(() => null);
+  if (!stat?.isFile()) return sendText(res, 404, "Not found");
+
+  try {
+    const ffmpeg = await findExecutable("ffmpeg");
+    if (!ffmpeg) return sendText(res, 503, "FFmpeg indisponible.");
+    const { stdout } = await execFileAsync(ffmpeg, [
+      "-v", "error", "-nostdin", "-threads", "1", "-i", output, "-map", "0:V:0",
+      "-vf", "scale=144:144:force_original_aspect_ratio=decrease", "-filter_threads", "1",
+      "-frames:v", "1", "-an", "-c:v", "png", "-threads", "1", "-f", "image2pipe", "pipe:1"
+    ], { encoding: "buffer", windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024 });
+    if (!stdout.length) return sendText(res, 404, "Image introuvable.");
+    res.writeHead(200, {
+      "content-type": "image/png",
+      "content-length": stdout.length,
+      "cache-control": "private, max-age=3600"
+    });
+    res.end(stdout);
+  } catch {
+    sendText(res, 404, "Image introuvable.");
+  }
 }
 
 async function cleanupFinishedJobs() {
@@ -441,6 +477,7 @@ module.exports = {
   handleDownload,
   handleGetJob,
   handleJobInput,
+  handleJobThumbnail,
   handleListJobs,
   handleRevealJob,
   jobs,

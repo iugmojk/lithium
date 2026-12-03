@@ -102,6 +102,7 @@ const PRESETS = {
     engine: "auto",
     maxFps: "60",
     enhancement: "anime-ai",
+    aiModel: "realesrgan",
     allowScaleDown: false
   },
   // Réglages de la conversion du 31/10/2026 : MP4 pour Luma nettoyé par AniSD,
@@ -213,9 +214,28 @@ const PRESETS = {
     maxFps: "60",
     enhancement: "off",
     allowScaleDown: false,
-    video: { videoCodec: "vp9", videoFrame: "original", videoSize: "720", videoQuality: "balanced", videoTargetMiB: "", videoAudio: "remove" }
+    video: { videoCodec: "vp9", videoFrame: "original", videoSize: "720", videoQuality: "balanced", videoTargetMiB: "", videoAudio: "keep" }
   }
 };
+
+export function applyDefaultEditorSettings() {
+  applyEditorSettings({ ...PRESETS.lumaMp4Anisd, profile: "lumaMp4Anisd" });
+}
+
+export function getPresetSettings(name) {
+  const { video, ...settings } = PRESETS[name];
+  return { ...settings, ...video, profile: name };
+}
+
+export function isMp4Profile(settings) {
+  return settings?.outputFormat === "luma-mp4" ||
+    (settings?.outputFormat === "video" && ["h264", "hevc"].includes(settings.videoCodec || "h264"));
+}
+
+export function isMp4Preset(name) {
+  const preset = PRESETS[name];
+  return isMp4Profile({ ...preset, ...preset?.video });
+}
 
 export function isLumaProfile(name) {
   return String(name || "").startsWith("luma");

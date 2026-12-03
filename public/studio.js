@@ -11,7 +11,7 @@
     videoSize: { type: "select", fallback: "1080" },
     videoQuality: { type: "radio", fallback: "high" },
     videoTargetMiB: { type: "value", fallback: "" },
-    videoAudio: { type: "checkbox", on: "keep", off: "remove", fallback: "remove" },
+    videoAudio: { type: "checkbox", on: "keep", off: "remove", fallback: "keep" },
     speed: { type: "select", fallback: "1" },
     brightness: { type: "value", fallback: "0" },
     contrast: { type: "value", fallback: "0" },

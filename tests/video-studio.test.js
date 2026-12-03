@@ -17,7 +17,7 @@ const hasBundledFfmpeg = fsSync.existsSync(bundledFfmpeg) && fsSync.existsSync(b
 function probe(file) {
   const raw = execFileSync(bundledFfprobe, [
     '-v', 'error', '-count_frames', '-show_entries',
-    'stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames:format=duration',
+    'stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames,duration:format=duration',
     '-of', 'json', file
   ], { windowsHide: true });
   const data = JSON.parse(raw);
@@ -93,7 +93,7 @@ test('crop detection keeps the most frequent useful area', () => {
 
 test('video options and target bitrates', () => {
   assert.deepEqual(videoExport.normalizeVideoOptions({}), {
-    codec: 'h264', frame: 'square', size: '1080', quality: 'high', targetMiB: null, audio: 'remove'
+    codec: 'h264', frame: 'square', size: '1080', quality: 'high', targetMiB: null, audio: 'keep'
   });
   assert.equal(videoExport.normalizeVideoOptions({ videoCodec: 'divx' }).codec, 'h264');
   assert.equal(videoExport.normalizeVideoOptions({ videoTargetMiB: '0' }).targetMiB, null);
@@ -110,7 +110,7 @@ test('video output keeps the original frame and its sound in H.264', { skip: !ha
   await withClip('kgo-video-h264-', WITH_SOUND, async (input, dir) => {
     const result = await encoder.optimizeGif(input, dir, {
       outputFormat: 'video', videoCodec: 'h264', videoFrame: 'original', videoSize: '720',
-      videoAudio: 'keep', outputBaseName: 'clip', maxFps: 60
+      outputBaseName: 'clip', maxFps: 60
     });
     assert.equal(result.format, 'mp4');
     // Named after the real output: a 480x270 source is never upscaled to 720p.
@@ -132,7 +132,7 @@ test('square VP9 output reaches a size target in two passes', { skip: !hasBundle
     });
     const info = probe(result.outputPath);
     assert.deepEqual([info.video.codec_name, info.video.width, info.video.height], ['vp9', 640, 640]);
-    assert.equal(info.audio, undefined);
+    assert.equal(info.audio.codec_name, 'opus');
     assert.ok(result.selected.bytes <= 1024 * 1024, `${result.selected.bytes} bytes`);
     assert.ok(events.some((event) => /passe 1\/2/.test(event.message || '')));
     assert.ok(!(await fs.readdir(dir)).some((name) => name.startsWith('video-pass')));
@@ -162,15 +162,28 @@ test('a size target too small for the clip is refused before any encoding', asyn
 test('pingpong doubles the clip and speed halves it, as a Luma MP4', { skip: !hasBundledFfmpeg }, async () => {
   await withClip('kgo-studio-pingpong-', WITH_SOUND, async (input, dir) => {
     const result = await encoder.optimizeGif(input, dir, {
-      outputFormat: 'luma-mp4', loopMode: 'pingpong', speed: '2', flipH: 'true',
+      outputFormat: 'luma-mp4', videoAudio: 'remove', loopMode: 'pingpong', speed: '2', flipH: 'true',
       brightness: '20', outputBaseName: 'clip'
     });
     const info = probe(result.outputPath);
     // 2 s at x2 = 1 s, there and back = 2 s.
     assert.ok(Math.abs(info.duration - 2) < 0.15, String(info.duration));
     assert.equal(info.video.width, 640);
+    assert.equal(info.audio.codec_name, 'aac');
     assert.deepEqual(result.selected.studio.loopMode, 'pingpong');
     await assert.rejects(fs.access(path.join(dir, 'studio')));
+  });
+});
+
+test('Luma MP4 retains audio in crossfade loops', { skip: !hasBundledFfmpeg }, async () => {
+  await withClip('kgo-luma-crossfade-', WITH_SOUND, async (input, dir) => {
+    const result = await encoder.optimizeGif(input, dir, {
+      outputFormat: 'luma-mp4', loopMode: 'crossfade', crossfade: '0.5'
+    });
+    const info = probe(result.outputPath);
+    assert.equal(info.audio.codec_name, 'aac');
+    assert.ok(Math.abs(Number(info.audio.duration) - 1.5) < 0.1, String(info.audio.duration));
+    assert.ok(Math.abs(Number(info.video.duration) - Number(info.audio.duration)) < 0.1);
   });
 });
 

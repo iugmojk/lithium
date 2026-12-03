@@ -176,8 +176,7 @@ async function prepareStudioSource(context, inputPath, jobDir, options, onProgre
   await fs.rm(workDir, { recursive: true, force: true });
   await fs.mkdir(workDir, { recursive: true });
   const fps = masterFps(studio, sourceFps);
-  const audio = keepAudio && studio.loopMode !== "crossfade" &&
-    await hasAudioStream(execFileText, tools.ffprobePath, inputPath);
+  const audio = keepAudio && await hasAudioStream(execFileText, tools.ffprobePath, inputPath);
   const videoFilters = [
     ...buildImageFilters(studio),
     scaleToMasterFilter(),
@@ -205,13 +204,19 @@ async function prepareStudioSource(context, inputPath, jobDir, options, onProgre
   } else if (studio.loopMode === "crossfade") {
     onProgress({ stage: "studio", progress: 5, message: "Atelier : boucle en fondu enchaîné" });
     const seconds = playedSeconds || await context.getDuration(forward) || 0;
-    const { graph } = crossfadeGraph(seconds, studio.crossfade);
+    const { graph, fade, outputSeconds } = crossfadeGraph(seconds, studio.crossfade);
+    const audioGraph = audio
+      ? `;[0:a:0]apad,asplit[kgoAudioMain][kgoAudioHead];` +
+        `[kgoAudioMain]atrim=duration=${outputSeconds.toFixed(3)}[kgoAudioBody];` +
+        `[kgoAudioHead]atrim=duration=${fade.toFixed(3)}[kgoAudioIntro];` +
+        `[kgoAudioBody][kgoAudioIntro]acrossfade=d=${fade.toFixed(3)}`
+      : "";
     output = path.join(workDir, "crossfade.mkv");
     await runTool(tools.ffmpegPath, [
       "-hide_banner", "-loglevel", "warning", "-y",
       "-i", forward,
-      "-filter_complex", `[0:v]${graph}`,
-      ...encodeMasterArgs(output, false)
+      "-filter_complex", `[0:v]${graph}${audioGraph}`,
+      ...encodeMasterArgs(output, audio)
     ]);
   }
 
@@ -220,7 +225,7 @@ async function prepareStudioSource(context, inputPath, jobDir, options, onProgre
     options: { ...options, startTime: "", endTime: "" },
     studio,
     applied: true,
-    hasAudio: audio && studio.loopMode !== "crossfade"
+    hasAudio: audio
   };
 }
 

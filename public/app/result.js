@@ -75,10 +75,11 @@ function renderResultStats(job) {
     : selected.colors
       ? `${selected.colors} couleurs`
       : "Auto";
-  const score = computeQualityScore(job);
-
   resultStats.innerHTML = "";
-  appendResultStat("Score", `${score}/100`, scoreTone(score));
+  if (/\.gif$/i.test(job.outputName || "")) {
+    const score = computeQualityScore(job);
+    appendResultStat("Score", `${score}/100`, scoreTone(score));
+  }
   appendResultStat("Statut", job.ok ? "Sous limite" : "Trop lourd", job.ok ? "ok" : "warn");
   appendResultStat("Taille", size ? `${size.toFixed(2)} MiB` : "n/a");
   appendResultStat("Marge", Number.isFinite(margin) ? `${margin.toFixed(2)} MiB` : "n/a", Number.isFinite(margin) && margin >= 0 ? "ok" : "warn");

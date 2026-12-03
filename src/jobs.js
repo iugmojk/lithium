@@ -133,12 +133,21 @@ async function handleCreateSourceJob(req, res) {
   const body = await readJsonBody(req);
   const fields = getFieldsFromJsonBody(body);
   const sourceId = String(body.sourceId || "");
-  const sourcePath = await getSourceVideoPath(sourceId);
   const sourceManifest = await readSourceManifest(sourceId);
+  const sourcePath = await getSourceVideoPath(sourceId, sourceManifest.inputName).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
   if (!sourcePath) {
-    sendJson(res, 404, { ok: false, error: "Source TikTok introuvable. Ajoute à nouveau le lien." });
+    sendJson(res, 404, { ok: false, error: "Fichier source introuvable. Ajoute de nouveau la source." });
     return;
   }
+  const sourceType = ["history", "luma"].includes(sourceManifest.sourceType) ? sourceManifest.sourceType : "tiktok";
+  const sourceMessage = {
+    history: "Source de l’historique prête",
+    luma: "Source Luma prête",
+    tiktok: "Source TikTok prête"
+  };
 
   const jobId = crypto.randomUUID();
   const jobDir = path.join(JOBS_DIR, jobId);
@@ -152,12 +161,12 @@ async function handleCreateSourceJob(req, res) {
     jobId,
     jobDir,
     fields,
-    message: sourceManifest.sourceType === "luma" ? "Source Luma prête" : "Source TikTok prête",
+    message: sourceMessage[sourceType],
     inputName,
     inputPath,
-    sourceType: sourceManifest.sourceType === "luma" ? "luma" : "tiktok",
+    sourceType,
     origin: sourceManifest.origin || null,
-    sourceUrl: body.sourceUrl || sourceManifest.sourceUrl || null,
+    sourceUrl: sourceManifest.sourceUrl || body.sourceUrl || null,
     sourceId,
     accountName: body.accountName || sourceManifest.accountName || null,
     accountSlug: body.accountSlug || sourceManifest.accountSlug || null

@@ -1,21 +1,21 @@
 // Historique des conversions, stockage et nettoyage.
 
 import {
-  historyFilter, historyList, historySearch, historyTitle, monitorPanel, runState, storageLine
+  form, historyFilter, historyList, historySearch, historyTitle, monitorPanel, runState, storageLine
 } from "./dom.js";
 import { state } from "./state.js";
 import { describeSettings } from "./custom-profiles.js";
-import { queueNumberLabel } from "./queue-store.js";
+import { allocateQueueNumber, persistQueueState, queueNumberLabel } from "./queue-store.js";
 import { updateButtonState } from "./queue-control.js";
 import { addJobToLuma, applyLumaButtonState, lumaImportStates } from "./luma.js";
-import { confirmAction, formatBatchDate, formatBytes, formatDateTime } from "./util.js";
+import { confirmAction, formatBatchDate, formatBytes, formatDateTime, makeId } from "./util.js";
 import { apiRequest, readJsonResponse } from "./api.js";
 import { createIcon, setIcon } from "./icons.js";
 import {
   applyEditorSettings, getActiveItem, getCurrentEditorSettings, outputLabel,
   saveActiveItemSettings
 } from "./settings.js";
-import { getDisplayName, getFileLabel } from "./queue.js";
+import { getDisplayName, getFileLabel, renderQueue, selectQueueItem } from "./queue.js";
 import { closeHistoryPreview, loadVideoSource, showFinalGif } from "./preview.js";
 import { updateEstimate } from "./estimate.js";
 import { computeQualityScore } from "./result.js";
@@ -103,7 +103,7 @@ export function renderHistory(allItems) {
     groupTitle.textContent = batchItems[0].batchName || `File du ${formatBatchDate(batchItems[0].batchStartedAt || batchItems[0].startedAt)}`;
     const groupMeta = document.createElement("small");
     const groupDate = batchItems[0].batchStartedAt || batchItems[0].startedAt || batchItems[0].completedAt;
-    groupMeta.textContent = `${batchItems.length} GIF${batchItems.length > 1 ? "s" : ""} · ${formatBatchDate(groupDate)}`;
+    groupMeta.textContent = `${batchItems.length} conversions · ${formatBatchDate(groupDate)}`;
     groupText.append(groupTitle, groupMeta);
 
     const groupChevron = document.createElement("span");
@@ -156,6 +156,21 @@ function renderHistoryItem(item) {
     row.dataset.jobId = item.id;
 
     const text = document.createElement("div");
+    const media = document.createElement("div");
+    media.className = "history-media";
+    if (item.downloadUrl) {
+      const thumbnail = document.createElement("img");
+      thumbnail.className = "history-thumbnail";
+      thumbnail.alt = "";
+      thumbnail.loading = "lazy";
+      thumbnail.decoding = "async";
+      thumbnail.width = 64;
+      thumbnail.height = 52;
+      thumbnail.addEventListener("error", () => { thumbnail.hidden = true; }, { once: true });
+      thumbnail.src = `/api/jobs/${encodeURIComponent(item.id)}/thumbnail`;
+      media.appendChild(thumbnail);
+    }
+    media.appendChild(text);
     const title = document.createElement("strong");
     const itemNumber = item.queueNumber ? `${queueNumberLabel(item)} · ` : "";
     title.textContent = `${itemNumber}${getDisplayName(item)}`;
@@ -185,6 +200,25 @@ function renderHistoryItem(item) {
         ? (item.interrupted ? "Interrompue" : "Erreur")
         : item.status === "cancelled" ? "Annulée" : "En cours";
     actions.appendChild(badge);
+
+    if (item.sourceUrl) {
+      const copy = document.createElement("button");
+      copy.className = "history-preview";
+      copy.type = "button";
+      copy.textContent = "Copier le lien TikTok";
+      let reset;
+      copy.addEventListener("click", async () => {
+        clearTimeout(reset);
+        try {
+          await navigator.clipboard.writeText(item.sourceUrl);
+          copy.textContent = "Lien copié";
+        } catch {
+          copy.textContent = "Échec de la copie";
+        }
+        reset = setTimeout(() => { copy.textContent = "Copier le lien TikTok"; }, 2500);
+      });
+      actions.appendChild(copy);
+    }
 
     if (item.downloadUrl) {
       const previewButton = document.createElement("button");
@@ -229,6 +263,28 @@ function renderHistoryItem(item) {
       actions.appendChild(reuse);
     }
     if (item.inputUrl && item.status !== "running" && item.status !== "queued") {
+      const reconvert = document.createElement("button");
+      reconvert.className = "history-preview";
+      reconvert.type = "button";
+      reconvert.textContent = "Reconvertir la source";
+      reconvert.title = "Ouvrir la vidéo originale dans la file et choisir un nouveau format";
+      const sourceStatus = document.createElement("small");
+      sourceStatus.setAttribute("role", "status");
+      text.appendChild(sourceStatus);
+      reconvert.addEventListener("click", async () => {
+        reconvert.disabled = true;
+        sourceStatus.textContent = "Préparation de la source…";
+        try {
+          await reconvertHistorySource(item);
+          sourceStatus.textContent = "Source ajoutée à la file.";
+        } catch (error) {
+          sourceStatus.textContent = error.message;
+        } finally {
+          reconvert.disabled = false;
+        }
+      });
+      actions.appendChild(reconvert);
+
       const compare = document.createElement("button");
       compare.className = "history-preview";
       compare.type = "button";
@@ -254,8 +310,48 @@ function renderHistoryItem(item) {
       actions.appendChild(remove);
     }
 
-    row.append(text, actions);
+    row.append(media, actions);
     return row;
+}
+
+async function reconvertHistorySource(entry) {
+  const fallback = "Source de cette conversion indisponible.";
+  const { response, payload } = await apiRequest(`/api/sources/job/${encodeURIComponent(entry.id)}`, {
+    method: "POST",
+    fallback
+  });
+  if (!response.ok || !payload.source) throw new Error(payload.error || fallback);
+
+  const source = payload.source;
+  const item = {
+    id: makeId(),
+    queueNumber: allocateQueueNumber(),
+    queueName: getDisplayName(entry),
+    sourceType: source.sourceType,
+    sourceId: source.id,
+    sourceUrl: source.sourceUrl,
+    accountName: source.accountName,
+    accountSlug: source.accountSlug,
+    inputName: source.inputName,
+    videoUrl: source.videoUrl,
+    sizeBytes: source.sizeBytes,
+    status: "pending",
+    detail: `Source de l’historique · ${formatBytes(source.sizeBytes)}`,
+    progress: 0,
+    settings: { outputFormat: "luma-mp4" }
+  };
+  state.queue.push(item);
+  if (state.isBusy) {
+    persistQueueState();
+    renderQueue();
+    return;
+  }
+  selectQueueItem(item);
+  const format = form.querySelector('[name="outputFormat"][value="luma-mp4"]');
+  const formatSection = format?.closest("details");
+  if (formatSection) formatSection.open = true;
+  format?.focus({ preventScroll: true });
+  format?.closest("label")?.scrollIntoView({ block: "center" });
 }
 
 export function setHistoryPreviewActive(jobId) {

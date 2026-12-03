@@ -13,6 +13,7 @@ const {
   handleDownload,
   handleGetJob,
   handleJobInput,
+  handleJobThumbnail,
   handleListJobs,
   handleRevealJob
 } = require("./job-store");
@@ -128,6 +129,7 @@ const ROUTES = [
   ["DELETE", "/api/jobs", handleCleanup],
   ["POST", /^\/api\/jobs\/([\w-]+)\/luma$/, withId(handleAddJobToLuma)],
   ["GET", /^\/api\/jobs\/([\w-]+)\/input$/, withId(handleJobInput)],
+  ["GET", /^\/api\/jobs\/([\w-]+)\/thumbnail$/, withId(handleJobThumbnail)],
   ["GET", /^\/api\/jobs\//, handleGetJob],
   ["GET", /^\/downloads\//, handleDownload],
   ["GET", /^\/sources\//, handleSourceVideo]

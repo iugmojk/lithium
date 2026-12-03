@@ -38,9 +38,19 @@ async function readSourceManifest(sourceId) {
   return (await readJsonFile(path.join(sourceDir, "source.json"))) || {};
 }
 
-async function getSourceVideoPath(sourceId) {
+async function getSourceVideoPath(sourceId, inputName) {
   const sourceDir = resolveSourceDir(sourceId);
   if (!sourceDir) return null;
+  if (typeof inputName === "string" && /^[\w.-]+$/.test(inputName)) {
+    const filePath = path.resolve(sourceDir, inputName);
+    if (path.dirname(filePath) === sourceDir) {
+      const stat = await fs.stat(filePath).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (stat?.isFile()) return filePath;
+    }
+  }
   return findDownloadedVideo(sourceDir);
 }
 
@@ -143,7 +153,7 @@ async function handleCreateInboxSource(_req, res, inboxId) {
   }
 }
 
-// Refait une source a partir d'une conversion de l'historique (comparaison des IA).
+// Recopie la vidéo d'origine pour une nouvelle conversion ou une comparaison IA.
 async function handleCreateJobSource(_req, res, jobId) {
   const job = jobs.get(jobId) || await findHistoryJob(jobId);
   const inputPath = resolveJobInput(job);

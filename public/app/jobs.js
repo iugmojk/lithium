@@ -108,7 +108,7 @@ async function createUrlJob(item, index, total, batch = null) {
 }
 
 async function createSourceJob(item, index, total, batch = null) {
-  setProgress(2, `Préparation ${index}/${total} - source TikTok`, "Source");
+  setProgress(2, `Préparation ${index}/${total} - vidéo source`, "Source");
   markSteps("upload");
   updateQueueItem(item, {
     detail: "Création du job",
@@ -126,9 +126,9 @@ async function createSourceJob(item, index, total, batch = null) {
       fields: getJobSettings(item, batch, index, total)
     })
   });
-  const payload = await readJsonResponse(response, "Création de la conversion TikTok impossible.");
+  const payload = await readJsonResponse(response, "Création de la conversion impossible.");
   if (!response.ok || !payload.job) {
-    throw new Error(payload.error || "Création de la conversion TikTok impossible.");
+    throw new Error(payload.error || "Création de la conversion impossible.");
   }
   return payload.job;
 }

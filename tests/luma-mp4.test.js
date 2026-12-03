@@ -25,7 +25,7 @@ test('Luma MP4 never duplicates frames above the source and caps at the Kraken w
   assert.equal(encoder.getLumaMp4Fps({ maxFps: 60 }, 29.97), 29.97);
 });
 
-test('Luma MP4 arguments encode silent high-quality H.264 without a size target', () => {
+test('Luma MP4 arguments encode high-quality H.264 with optional AAC without a size target', () => {
   const args = encoder.buildLumaMp4Args({
     inputArgs: ['-ss', '2'],
     inputPath: 'in.mp4',
@@ -37,9 +37,22 @@ test('Luma MP4 arguments encode silent high-quality H.264 without a size target'
   assert.equal(after('-crf'), '12');
   assert.equal(after('-pix_fmt'), 'yuv420p');
   assert.equal(after('-vf'), 'fps=60,scale=640:640');
-  assert.ok(args.includes('-an'));
+  assert.equal(after('-c:a'), 'aac');
+  assert.ok(args.includes('0:a:0?'));
   assert.ok(args.indexOf('-ss') < args.indexOf('-i'));
   assert.equal(args.at(-1), 'out.mp4');
+});
+
+test('Luma MP4 maps audio from the original trimmed source after frame-only processing', () => {
+  const args = encoder.buildLumaMp4Args({
+    inputPath: 'frames.mkv',
+    audioInput: { args: ['-ss', '2', '-t', '4'], path: 'source.mp4' },
+    videoFilter: 'fps=60,scale=640:640',
+    outputPath: 'out.mp4'
+  });
+  assert.deepEqual(args.slice(args.indexOf('frames.mkv') + 1, args.indexOf('-map')),
+    ['-ss', '2', '-t', '4', '-i', 'source.mp4']);
+  assert.ok(args.includes('1:a:0?'));
 });
 
 test('Luma MP4 output names state FPS and AI enhancement', () => {

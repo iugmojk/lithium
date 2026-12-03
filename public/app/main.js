@@ -4,10 +4,10 @@ import {
   addTiktokButton, addToLumaButton, advancedSettings, aiModelSelect, applyQueueModeButton,
   barsCropInput, barsStatus, cleanupButton, cleanupSourcesButton, clearBarsButton,
   clearGifskiPathButton, clearRealesrganPathButton, clearYtdlpPathButton, compareButton,
-  convertButton, convertQueueButton, cropX, cropY, cropZoom, detectBarsButton, dropzone,
+  convertButton, convertQueueButton, cropX, cropY, cropZoom, customProfiles, detectBarsButton, dropzone,
   endTimeInput, exportLabelInput, fileInput, findLoopButton, form, gifskiPathInput, historyFilter,
   historySearch, interpolationToggle, jumpStartButton, loopStatus, loopSuggestions, markEndButton,
-  markStartButton, maxFps, monitorPanel, muteButton, optimizeMoreButton, paletteApplyButton,
+  markStartButton, maxFps, monitorPanel, mp4Preview, muteButton, optimizeMoreButton, paletteApplyButton,
   paletteClipButton, paletteCopyButton, paletteFrameButton, paletteResetButton, pauseQueueButton,
   playPauseButton, presetButtons, previewButtons, realesrganPathInput, resetStudioButton,
   runState, saveGifskiPathButton, saveProfileButton, sceneToLumaButton, showOnKrakenButton,
@@ -34,7 +34,8 @@ import { addJobToLuma, refreshLumaStatus, resultLumaName } from "./luma.js";
 import { clampNumber, confirmAction, formatTimelineTime, makeId } from "./util.js";
 import { apiRequest, readJsonResponse, startPolling } from "./api.js";
 import {
-  applyPreset, clearActiveProfile, getInheritableEditorSettings, renderProfileSelection,
+  applyDefaultEditorSettings, applyPreset, clearActiveProfile, getInheritableEditorSettings,
+  isMp4Preset, renderProfileSelection,
   saveActiveItemSettings, updateFpsOutput
 } from "./settings.js";
 import { addFiles, addTikTokUrl, loadKuroInbox } from "./sources.js";
@@ -89,10 +90,28 @@ if (paletteResetButton) {
 }
 
 for (const button of presetButtons) {
+  button.hidden = !isMp4Preset(button.dataset.preset);
   button.addEventListener("click", () => {
     applyPreset(button.dataset.preset);
   });
 }
+
+const profileChoices = document.getElementById("profileChoices");
+const toggleProfilesButton = document.getElementById("toggleProfilesButton");
+const profileChoicesKey = "kgo-profile-choices-hidden";
+
+function setProfileChoicesHidden(hidden) {
+  profileChoices.hidden = hidden;
+  customProfiles.hidden = hidden;
+  toggleProfilesButton.setAttribute("aria-expanded", String(!hidden));
+  toggleProfilesButton.textContent = hidden ? "Afficher les profils" : "Masquer les profils";
+}
+
+setProfileChoicesHidden(localStorage.getItem(profileChoicesKey) === "true");
+toggleProfilesButton.addEventListener("click", () => {
+  setProfileChoicesHidden(!profileChoices.hidden);
+  localStorage.setItem(profileChoicesKey, String(profileChoices.hidden));
+});
 
 saveGifskiPathButton.addEventListener("click", () => {
   saveGifskiConfig(gifskiPathInput.value);
@@ -243,11 +262,18 @@ if (volumeSlider) {
 }
 
 videoPreview.addEventListener("volumechange", () => {
+  mp4Preview.volume = videoPreview.volume;
+  mp4Preview.muted = videoPreview.muted;
   syncAudioControls();
   saveAudioPreference();
 });
 
 playPauseButton.addEventListener("click", () => {
+  if (!mp4Preview.hidden) {
+    if (mp4Preview.paused) mp4Preview.play().catch(() => {});
+    else mp4Preview.pause();
+    return;
+  }
   if (!state.currentDuration) return;
   if (videoPreview.paused) {
     const bounds = getSelectionBounds();
@@ -319,6 +345,8 @@ videoPreview.addEventListener("timeupdate", () => {
 });
 
 videoPreview.addEventListener("play", updatePlaybackButton);
+mp4Preview.addEventListener("play", updatePlaybackButton);
+mp4Preview.addEventListener("pause", updatePlaybackButton);
 videoPreview.addEventListener("pause", () => {
   updatePlaybackButton();
   schedulePaletteExtraction();
@@ -362,7 +390,7 @@ videoPreview.muted = storedAudio.muted;
 syncAudioControls();
 
 applyTheme(localStorage.getItem("kraken-theme") || "dark");
-renderProfileSelection(state.activeProfileName);
+applyDefaultEditorSettings();
 loadConfig();
 loadHistory();
 restoreQueue().finally(() => {

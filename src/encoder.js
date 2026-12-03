@@ -1293,7 +1293,7 @@ function getLumaMp4Fps(options, sourceFps) {
   return Number(Math.max(10, Math.min(maxFps, sourceFps || maxFps)).toFixed(3));
 }
 
-function buildLumaMp4Args({ inputArgs = [], inputPath, videoFilter, outputPath }) {
+function buildLumaMp4Args({ inputArgs = [], inputPath, audioInput, videoFilter, outputPath }) {
   return [
     "-hide_banner",
     "-loglevel",
@@ -1306,9 +1306,13 @@ function buildLumaMp4Args({ inputArgs = [], inputPath, videoFilter, outputPath }
     ...FFMPEG_TOLERANT_ARGS,
     "-i",
     inputPath,
+    ...(audioInput ? [...audioInput.args, "-i", audioInput.path] : []),
+    "-map", "0:v:0",
     "-vf",
     videoFilter,
-    "-an",
+    "-map", audioInput ? "1:a:0?" : "0:a:0?",
+    "-c:a", "aac",
+    "-b:a", "128k",
     "-c:v",
     "libx264",
     "-preset",
@@ -1376,6 +1380,9 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
   await runTool(tools.ffmpegPath, buildLumaMp4Args({
     inputArgs: getFfmpegInputArgs(workingOptions),
     inputPath: workingInputPath,
+    audioInput: working.framesOnly
+      ? { path: inputPath, args: getFfmpegInputArgs(options) }
+      : null,
     videoFilter: withWatermark(buildVideoFilter({
       fps,
       size: DEFAULT_SIZE,
@@ -1470,7 +1477,7 @@ async function optimizeGif(inputPath, jobDir, options = {}) {
       inputArgs: [...getFfmpegInputArgs(options), ...FFMPEG_TOLERANT_ARGS],
       sourceFps: await getSourceFps(tools.ffprobePath, inputPath),
       durationSeconds: getEffectiveDuration(sourceDuration, options),
-      keepAudio: format === "video" && options.videoAudio === "keep",
+      keepAudio: format === "luma-mp4" || (format === "video" && options.videoAudio !== "remove"),
       getDuration: (filePath) => getDurationSeconds(tools.ffprobePath, filePath)
     }, inputPath, jobDir, workingOptions, onProgress);
     workingPath = prepared.inputPath;
@@ -1513,12 +1520,9 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
     { ...options, maxFps: options.maxFps || 60, enhancement }, onProgress);
   const workingPath = working.inputPath;
   const workingOptions = working.options;
-  // L'IA et la fluidification reconstruisent les images seules : le son ne les traverse pas.
-  const hasAudio = working.framesOnly
-    ? false
-    : options.studioApplied
-      ? Boolean(options.sourceHasAudio)
-      : await studioTools.hasAudioStream(execFileText, tools.ffprobePath, inputPath);
+  const hasAudio = options.videoAudio !== "remove" && (options.studioApplied
+    ? Boolean(options.sourceHasAudio)
+    : await studioTools.hasAudioStream(execFileText, tools.ffprobePath, inputPath));
   const fitMode = workingOptions.fitMode === "contain" ? "contain" : "cover";
   const crop = getCropOptions(workingOptions);
   return videoExport.encodeVideo({
@@ -1536,6 +1540,7 @@ async function encodeVideoOutput(inputPath, jobDir, options = {}) {
     watermarkFilter: buildWatermarkFilter(options.watermark),
     baseName: sanitizeOutputBaseName(options.outputBaseName || path.parse(inputPath).name || "kraken"),
     hasAudio,
+    audioInput: working.framesOnly && hasAudio ? { path: inputPath, args: getFfmpegInputArgs(options) } : null,
     progressStart: working.framesOnly ? 34 : 8,
     probeDimensions: tools.ffprobePath ? (file) => probeVideo(tools.ffprobePath, file) : null
   }, workingPath, jobDir, options);
@@ -1840,6 +1845,7 @@ module.exports = {
   prepareAnimeEnhancedSource,
   prepareInterpolatedSource,
   getToolStatus,
+  findExecutable,
   getPublicConfig,
   savePublicConfig,
   optimizeGif

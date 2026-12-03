@@ -109,6 +109,8 @@ studio vidéo local, relié à Luma dans les deux sens.
 - **Historique** : recherche, filtre (GIF, MP4 pour Luma, vidéos, envoyés à
   Luma, erreurs), suppression d'une seule conversion, espace disque occupé et
   « Nettoyer les sources » (sources de plus de 7 jours, sauf celles de la file).
+  « Reconvertir la source » ouvre le média d'origine dans la file et présélectionne
+  « MP4 pour Luma ». Tu peux choisir un autre format avant de lancer l'export.
 - **Raccourcis** : Espace lecture, I / O début et fin, ← → une image (Maj : une
   seconde), Ctrl+Entrée convertir.
 - **Formats d'entrée** : MKV, AVI et GIF en plus du MP4, du MOV et du WebM.
@@ -192,7 +194,7 @@ cache Kraken : la taille du fichier ne compte donc pas, et les compromis du GIF
 (palette de 256 couleurs, tramage, baisse de FPS pour tenir une cible en MiB)
 deviennent des pertes inutiles. Le format `MP4 pour Luma` (profil `Luma MP4`
 ou `Paramètres avancés > Format`) remplace toute la boucle d'essais GIF par une
-seule passe H.264 : 640 x 640, CRF 12, `yuv420p`, sans son, au FPS de la
+seule passe H.264 : 640 x 640, CRF 12, `yuv420p`, audio AAC, au FPS de la
 source plafonné à 60 (jamais d'images dupliquées). L'IA, le recadrage et la
 sélection de temps s'appliquent comme pour un GIF.
 
@@ -295,6 +297,10 @@ aperçu historique affiche le GIF final et, quand la source originale existe,
 le bouton `Source` donne accès à la timeline et au volume. Le GIF lui-même
 reste muet, comme tout GIF exporté.
 
+Sur une entrée qui a encore sa vidéo d'origine, `Reconvertir la source` ajoute
+cette vidéo entière à la file avec le profil Vidéo HD (MP4 avec le son). Tu peux
+choisir un autre format ou ajuster l'extrait avant de lancer la conversion.
+
 Quand Luma est lance, le bouton `Ajouter a Luma` importe directement un GIF
 ou un MP4 termine dans sa bibliotheque Medias. Le bouton attend la copie, la miniature et
 la preparation Kraken avant de confirmer l'ajout. L'echange reste strictement
@@ -391,8 +397,8 @@ moins d'images à agrandir). L'anime est souvent animé « en deux » ou « en t
 (un dessin tenu 2 ou 3 images) : KGO retire d'abord ces doublons (`mpdecimate`),
 puis RIFE crée les étapes entre deux dessins proches, aux instants exacts de la
 cadence visée. Deux dessins séparés de plus de 0,15 s (une pose) ou par un
-changement de plan (`scdet`, score ≥ 10) restent tels quels, sans fondu. Comme
-l'IA, la fluidification ne garde que l'image : le son est retiré.
+changement de plan (`scdet`, score ≥ 10) restent tels quels, sans fondu.
+Les exports vidéo conservent le son par défaut, y compris après l'IA et RIFE.
 
 Outil : `rife-ncnn-vulkan` 20221029 (nihui, licence MIT) avec le modèle
 `rife-v4.6`, dans `tools/rife` (ignoré par Git ; téléchargé le 31 octobre 2026

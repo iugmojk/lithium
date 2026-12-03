@@ -43,11 +43,15 @@ export function setPreviewMode(mode) {
     gifPreview.hidden = finalIsVideo || useKraken;
     krakenCanvas.hidden = !useKraken;
     mp4Preview.hidden = !finalIsVideo;
-    if (finalIsVideo) mp4Preview.play().catch(() => {});
+    videoPreview.pause();
+    if (finalIsVideo) {
+      mp4Preview.volume = videoPreview.volume;
+      mp4Preview.muted = videoPreview.muted;
+      mp4Preview.play().catch(() => {});
+    }
     if (useKraken) playOnKrakenCanvas(currentGifUrl);
     else stopKrakenCanvas();
     screenPlaceholder.hidden = true;
-    videoPreview.pause();
     setPreviewSourceLabel(currentGifLabel || currentVideoLabel);
     updatePreviewControlState();
     updatePaletteButtons();
@@ -74,25 +78,27 @@ export function setPreviewMode(mode) {
 function updatePreviewControlState() {
   const hasSource = Boolean(videoPreview.src) && Number.isFinite(state.currentDuration) && state.currentDuration > 0;
   const isHistoryGif = Boolean(state.currentHistoryPreview) && state.currentPreviewMode === "gif";
+  const finalIsVideo = state.currentPreviewMode === "gif" && !mp4Preview.hidden;
   const controlsDisabled = !hasSource || state.currentPreviewMode !== "source";
   const controls = [
     timelineStart,
     timelineEnd,
     timelineScrubber,
-    playPauseButton,
-    muteButton,
-    volumeSlider,
     markStartButton,
     markEndButton,
     jumpStartButton
   ];
 
-  previewEditor.hidden = !(hasSource || isHistoryGif);
+  previewEditor.hidden = !(hasSource || isHistoryGif || finalIsVideo);
   for (const control of controls) {
     if (control) control.disabled = controlsDisabled;
   }
+  for (const control of [playPauseButton, muteButton, volumeSlider]) {
+    control.disabled = controlsDisabled && !finalIsVideo;
+  }
+  updatePlaybackButton();
   if (previewControlHint) {
-    previewControlHint.textContent = isHistoryGif
+    previewControlHint.textContent = isHistoryGif && !finalIsVideo
       ? hasSource
         ? "GIF final · sans son. Passe sur Source pour régler le temps et le volume."
         : "GIF final · sans son ; la source originale n'est plus disponible."
@@ -228,7 +234,8 @@ export function seekPreview(seconds) {
 }
 
 export function updatePlaybackButton() {
-  const isPlaying = !videoPreview.paused && !videoPreview.ended;
+  const player = mp4Preview.hidden ? videoPreview : mp4Preview;
+  const isPlaying = !player.paused && !player.ended;
   setIcon(playPauseIcon, isPlaying ? "pause" : "play");
   playPauseButton.setAttribute("aria-label", isPlaying ? "Mettre en pause" : "Lire");
   playPauseButton.title = isPlaying ? "Mettre en pause" : "Lire l'extrait";

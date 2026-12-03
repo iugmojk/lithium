@@ -63,7 +63,8 @@ async function withTwosClip(run) {
   try {
     const input = path.join(dir, 'source.mp4');
     execFileSync(bundledFfmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x640:r=12:d=2,fps=24',
-      '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', input], { windowsHide: true });
+      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=2',
+      '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', '-c:a', 'aac', input], { windowsHide: true });
     await run(input, dir);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -85,15 +86,21 @@ test('RIFE fills the gaps between the 24 drawings of the source', { skip: !canRu
   });
 });
 
-test('a fluid Luma MP4 comes out at 60 FPS and leaves no intermediate behind', { skip: !canRunRife }, async () => {
+test('a fluid Luma MP4 keeps trimmed audio at 60 FPS and leaves no intermediate behind', { skip: !canRunRife }, async () => {
   await withTwosClip(async (input, dir) => {
     const result = await encoder.optimizeGif(input, dir, {
-      outputFormat: 'luma-mp4', interpolation: 'rife', maxFps: '60', outputBaseName: 'clip'
+      outputFormat: 'luma-mp4', interpolation: 'rife', maxFps: '60', outputBaseName: 'clip',
+      startTime: '0.25', endTime: '1.75'
     });
     assert.equal(result.selected.fps, 60);
-    const frames = Number(execFileSync(bundledFfprobe, ['-v', 'error', '-count_frames', '-show_entries', 'stream=nb_read_frames',
-      '-of', 'csv=p=0', result.outputPath], { windowsHide: true, encoding: 'utf8' }).trim());
-    assert.ok(Math.abs(frames - 120) <= 2, String(frames));
+    const { streams } = JSON.parse(execFileSync(bundledFfprobe, ['-v', 'error', '-count_frames',
+      '-show_entries', 'stream=codec_type,codec_name,duration,nb_read_frames', '-of', 'json', result.outputPath],
+      { windowsHide: true, encoding: 'utf8' }));
+    const video = streams.find((stream) => stream.codec_type === 'video');
+    const audio = streams.find((stream) => stream.codec_type === 'audio');
+    assert.ok(Math.abs(Number(video.nb_read_frames) - 90) <= 2, video.nb_read_frames);
+    assert.equal(audio.codec_name, 'aac');
+    assert.ok(Math.abs(Number(audio.duration) - 1.5) < 0.05, audio.duration);
     await assert.rejects(fs.access(path.join(dir, 'interpolation')));
   });
 });

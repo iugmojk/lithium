@@ -5,7 +5,7 @@ import { state } from "./state.js";
 import { updateButtonState } from "./queue-control.js";
 import { createIcon } from "./icons.js";
 import {
-  applyEditorSettings, applyPreset, clearActiveProfile, saveActiveItemSettings
+  applyEditorSettings, applyPreset, clearActiveProfile, isMp4Profile, saveActiveItemSettings
 } from "./settings.js";
 import { updateEstimate } from "./estimate.js";
 
@@ -30,6 +30,7 @@ export function renderCustomProfiles() {
   if (!customProfiles) return;
   customProfiles.innerHTML = "";
   for (const profile of readCustomProfiles()) {
+    if (!isMp4Profile(profile.settings)) continue;
     const wrapper = document.createElement("div");
     wrapper.className = "custom-profile";
     const button = document.createElement("button");

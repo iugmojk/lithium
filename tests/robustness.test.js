@@ -132,6 +132,68 @@ test('l\'arrêt sans conversion en cours se termine tout de suite', async () => 
   assert.ok(Date.now() - started < 500);
 });
 
+test('les anciennes conversions récupèrent leur lien TikTok par correspondance exacte', async () => {
+  const { handleListJobs, writeJobManifest } = require('../src/job-store');
+  const url = 'https://www.tiktok.com/@studio/video/123';
+  const sourceDir = path.join(dataDir, 'sources', 'source-history');
+  await fs.mkdir(sourceDir, { recursive: true });
+  await fs.writeFile(path.join(sourceDir, 'clip.mp4'), 'source');
+  await fs.writeFile(path.join(sourceDir, 'source.json'), JSON.stringify({
+    inputName: 'clip.mp4', sizeBytes: 6, sourceUrl: url
+  }));
+  for (const [id, input] of [['old-match', 'source'], ['old-other', 'second']]) {
+    const dir = path.join(dataDir, 'jobs', id);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'clip.mp4'), input);
+    await fs.writeFile(path.join(dir, 'job.json'), JSON.stringify({
+      id, status: 'complete', sourceType: 'tiktok', inputName: 'clip.mp4'
+    }));
+  }
+  const id = 'new-tiktok';
+  await writeJobManifest({ id, jobDir: path.join(dataDir, 'jobs', id), status: 'complete', sourceUrl: url });
+  let history;
+  await handleListJobs({}, {
+    writeHead(status) { assert.equal(status, 200); },
+    end(body) { history = JSON.parse(body).jobs; }
+  });
+  assert.equal(history.find((job) => job.id === 'old-match').sourceUrl, url);
+  assert.equal(history.find((job) => job.id === 'old-other').sourceUrl, undefined);
+  assert.equal(history.find((job) => job.id === id).sourceUrl, url);
+});
+
+test('la vignette statique contient la première image du résultat', async (t) => {
+  const ffmpeg = await encoder.findExecutable('ffmpeg');
+  if (!ffmpeg) return t.skip('FFmpeg indisponible');
+  const { handleJobThumbnail } = require('../src/job-store');
+  const id = 'thumbnail-test';
+  const jobDir = path.join(dataDir, 'jobs', id);
+  await fs.mkdir(path.join(jobDir, 'output'), { recursive: true });
+  for (const outputName of ['clip.gif', 'clip.mp4']) {
+    await encoder.runTool(ffmpeg, [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x32:r=2:d=1',
+      '-f', 'lavfi', '-i', 'color=blue:s=64x32:r=2:d=1', '-filter_complex', 'concat',
+      '-threads', '1', path.join(jobDir, 'output', outputName)
+    ]);
+    await fs.writeFile(path.join(jobDir, 'job.json'), JSON.stringify({ id, status: 'complete', outputName }));
+    let image;
+    await handleJobThumbnail({}, {
+      writeHead(status, headers) {
+        assert.equal(status, 200);
+        assert.equal(headers['content-type'], 'image/png');
+      },
+      end(body) { image = body; }
+    }, id);
+    const png = path.join(jobDir, `${outputName}.png`);
+    const rgb = path.join(jobDir, `${outputName}.rgb`);
+    await fs.writeFile(png, image);
+    await encoder.runTool(ffmpeg, [
+      '-v', 'error', '-i', png, '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', rgb
+    ]);
+    const [red, green, blue] = await fs.readFile(rgb);
+    assert.ok(red > 220 && green < 30 && blue < 30, `${outputName}: ${red},${green},${blue}`);
+  }
+});
+
 test('la route /api/convert n\'existe plus', async () => {
   const http = require('node:http');
   const instance = await new Promise((resolve) => {
