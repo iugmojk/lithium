@@ -2,8 +2,9 @@
 
 Local Windows application that converts a short video into a GIF optimized for an NZXT Kraken Elite 360 RGB screen, into an MP4 for Luma, or into a video (H.264, H.265, VP9, AV1).
 
-The interface is in French. This README quotes the French labels as they
-appear on screen, with an English translation where it helps.
+The French translation of KGO's interface is still in progress. This README
+quotes the French labels as they appear on screen and gives their English
+equivalents where helpful.
 
 ## Quick start
 
