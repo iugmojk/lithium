@@ -4,6 +4,7 @@ const { execFile, spawn } = require("child_process");
 const { promisify } = require("util");
 const fs = require("fs/promises");
 const fsSync = require("fs");
+const os = require("os");
 const path = require("path");
 const { findExecutable, normalizeOutputFormat } = require("./encoder");
 const { findOriginalTikTokUrl, restoreHistoryTikTokUrls } = require("./history-tiktok");
@@ -333,6 +334,127 @@ async function handleRevealJob(_req, res, jobId) {
   sendJson(res, 200, { ok: true, outputName: job.outputName });
 }
 
+function expandWindowsEnvVars(value) {
+  return value.replace(/%([^%]+)%/g, (match, name) => process.env[name] ?? match);
+}
+
+async function resolveDownloadsDir() {
+  if (process.env.KGO_DOWNLOADS_DIR) {
+    return path.resolve(process.env.KGO_DOWNLOADS_DIR);
+  }
+  if (process.platform === "win32") {
+    try {
+      const { stdout } = await execFileAsync("reg", [
+        "query",
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+        "/v",
+        "{374DE290-123F-4565-9164-39C4925E467B}"
+      ], { windowsHide: true, timeout: 3000 });
+      const match = /REG_(?:EXPAND_)?SZ\s+(.+)/i.exec(stdout);
+      if (match?.[1]) {
+        const expanded = expandWindowsEnvVars(match[1].trim());
+        if (expanded) return path.resolve(expanded);
+      }
+    } catch {
+      // Fallback sur le dossier Downloads standard.
+    }
+  }
+  return path.join(os.homedir(), "Downloads");
+}
+
+function formatBatchFolderName(dateValue) {
+  const parsed = dateValue ? new Date(dateValue) : new Date();
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const pad = (value) => String(value).padStart(2, "0");
+  const day = pad(date.getDate());
+  const month = pad(date.getMonth() + 1);
+  const hours = pad(date.getHours());
+  const minutes = pad(date.getMinutes());
+  return `File du ${day}-${month} - ${hours}h${minutes}`;
+}
+
+async function allocateUniqueDir(parentDir, baseName) {
+  await fs.mkdir(parentDir, { recursive: true });
+  for (let index = 1; index <= 1000; index += 1) {
+    const folderName = index === 1 ? baseName : `${baseName} (${index})`;
+    const folderPath = path.join(parentDir, folderName);
+    try {
+      await fs.mkdir(folderPath);
+      return { folderName, folderPath };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("Impossible de créer un dossier disponible dans Téléchargements.");
+}
+
+function uniqueFileName(usedNames, fileName) {
+  const lower = fileName.toLowerCase();
+  if (!usedNames.has(lower)) {
+    usedNames.add(lower);
+    return fileName;
+  }
+  const parsed = path.parse(fileName);
+  for (let index = 2; ; index += 1) {
+    const candidate = `${parsed.name} (${index})${parsed.ext}`;
+    const candidateLower = candidate.toLowerCase();
+    if (!usedNames.has(candidateLower)) {
+      usedNames.add(candidateLower);
+      return candidate;
+    }
+  }
+}
+
+async function handleDownloadBatch(_req, res, batchId) {
+  if (!isSafeJobId(batchId)) {
+    sendJson(res, 400, { ok: false, error: "Identifiant de file invalide." });
+    return;
+  }
+  const history = await listJobHistory();
+  const batchEntries = history.filter((entry) => entry.batchId === batchId);
+  batchEntries.sort((a, b) => {
+    const aPosition = Number(a.queuePosition);
+    const bPosition = Number(b.queuePosition);
+    if (Number.isInteger(aPosition) && Number.isInteger(bPosition) && aPosition !== bPosition) {
+      return aPosition - bPosition;
+    }
+    return (Date.parse(a.completedAt || a.updatedAt || "") || 0)
+      - (Date.parse(b.completedAt || b.updatedAt || "") || 0);
+  });
+
+  const ready = [];
+  for (const entry of batchEntries) {
+    const filePath = resolveCompletedOutput(entry);
+    const stat = filePath ? await fs.stat(filePath).catch(() => null) : null;
+    if (stat?.isFile()) ready.push({ entry, filePath });
+  }
+
+  if (!ready.length) {
+    sendJson(res, 404, { ok: false, error: "Aucun résultat disponible dans cette file." });
+    return;
+  }
+
+  const batchDate = batchEntries[0].batchStartedAt || batchEntries[0].startedAt || batchEntries[0].completedAt;
+  const downloadsDir = await resolveDownloadsDir();
+  const { folderName, folderPath } = await allocateUniqueDir(downloadsDir, formatBatchFolderName(batchDate));
+
+  const usedNames = new Set();
+  const copied = [];
+  for (const { entry, filePath } of ready) {
+    const destName = uniqueFileName(usedNames, entry.outputName);
+    await fs.copyFile(filePath, path.join(folderPath, destName));
+    copied.push(destName);
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    folderName,
+    folderPath,
+    count: copied.length,
+    files: copied
+  });
+}
+
 function resolveJobInput(job) {
   if (!job?.id || !job.inputName) return null;
   const jobDir = resolveJobDir(job.id);
@@ -472,9 +594,11 @@ module.exports = {
   JOB_MANIFEST,
   applyProgress,
   findHistoryJob,
+  formatBatchFolderName,
   handleCleanup,
   handleDeleteJob,
   handleDownload,
+  handleDownloadBatch,
   handleGetJob,
   handleJobInput,
   handleJobThumbnail,

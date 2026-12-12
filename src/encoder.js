@@ -1293,7 +1293,8 @@ function getLumaMp4Fps(options, sourceFps) {
   return Number(Math.max(10, Math.min(maxFps, sourceFps || maxFps)).toFixed(3));
 }
 
-function buildLumaMp4Args({ inputArgs = [], inputPath, audioInput, videoFilter, outputPath }) {
+function buildLumaMp4Args({ inputArgs = [], inputPath, audioInput, videoFilter, outputPath, dropChangedAudio = false }) {
+  const audioRecoveryArgs = dropChangedAudio ? ["-drop_changed:a:0", "1"] : [];
   return [
     "-hide_banner",
     "-loglevel",
@@ -1304,9 +1305,10 @@ function buildLumaMp4Args({ inputArgs = [], inputPath, audioInput, videoFilter, 
     "-y",
     ...inputArgs,
     ...FFMPEG_TOLERANT_ARGS,
+    ...(audioInput ? [] : audioRecoveryArgs),
     "-i",
     inputPath,
-    ...(audioInput ? [...audioInput.args, "-i", audioInput.path] : []),
+    ...(audioInput ? [...audioInput.args, ...audioRecoveryArgs, "-i", audioInput.path] : []),
     "-map", "0:v:0",
     "-vf",
     videoFilter,
@@ -1377,7 +1379,7 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
   const outputPath = path.join(outputDir, outputName);
   const startedAt = Date.now();
   let lastPercent = -1;
-  await runTool(tools.ffmpegPath, buildLumaMp4Args({
+  const ffmpegInputs = {
     inputArgs: getFfmpegInputArgs(workingOptions),
     inputPath: workingInputPath,
     audioInput: working.framesOnly
@@ -1391,7 +1393,8 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
       enhancement: workingOptions.enhancement
     }), workingOptions),
     outputPath
-  }), {
+  };
+  const ffmpegProgress = {
     onStdout: (text) => {
       const matches = [...String(text).matchAll(/out_time_us=(\d+)/g)];
       if (!matches.length || !durationSeconds) return;
@@ -1407,7 +1410,27 @@ async function encodeLumaMp4(inputPath, jobDir, options = {}) {
         message: `Encodage H.264 pour Luma : ${percent} %`
       });
     }
-  });
+  };
+  try {
+    await runTool(tools.ffmpegPath, buildLumaMp4Args(ffmpegInputs), ffmpegProgress);
+  } catch (error) {
+    if (error.cancelled) throw error;
+    if (!/Input channel layout '[^']+' is not supported/i.test(error.stderr || "")) {
+      throw new Error(`Encodage MP4 pour Luma impossible : ${compactError(error)}`);
+    }
+
+    // FFmpeg peut reprendre en ignorant les trames audio dont la disposition
+    // change en cours de piste. La source vidéo déjà préparée est réutilisée.
+    try {
+      await runTool(tools.ffmpegPath, buildLumaMp4Args({
+        ...ffmpegInputs,
+        dropChangedAudio: true
+      }), ffmpegProgress);
+    } catch (retryError) {
+      if (retryError.cancelled) throw retryError;
+      throw new Error(`Encodage MP4 pour Luma impossible après reprise audio : ${compactError(retryError)}`);
+    }
+  }
 
   if (!(await hasUsableFile(outputPath))) {
     throw new Error("L'encodage MP4 n'a produit aucun fichier exploitable.");

@@ -102,3 +102,8 @@ test('icônes : uniquement Tabler, chaque classe a son SVG, aucun caractère en 
     assert.doesNotMatch(text, glyphs, name);
   }
 });
+
+test('le sélecteur d\'aperçu affiche Source et Résultat', () => {
+  assert.match(html, /data-preview-mode="source"[^>]*>Source<\/button>/);
+  assert.match(html, /data-preview-mode="gif"[^>]*>Résultat<\/button>/);
+});

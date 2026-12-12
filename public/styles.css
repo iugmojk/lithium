@@ -2852,6 +2852,7 @@ legend,
 .history-group-bar .history-preview {
   flex: none;
   margin-right: 12px;
+  white-space: nowrap;
 }
 
 .compare-dialog {

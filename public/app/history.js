@@ -127,17 +127,30 @@ export function renderHistory(allItems) {
       else expandedHistoryBatches.add(batchId);
     });
 
-    const comparable = batchItems.filter((item) => item.status === "complete" && item.downloadUrl);
-    if (isCompareBatch(batchItems) && comparable.length >= 2) {
+    const downloadable = batchItems.filter((item) => item.status === "complete" && item.downloadUrl);
+    if (downloadable.length >= 1) {
       const bar = document.createElement("div");
       bar.className = "history-group-bar";
-      const sideBySide = document.createElement("button");
-      sideBySide.className = "history-preview";
-      sideBySide.type = "button";
-      sideBySide.title = "Voir les versions côte à côte, image par image";
-      sideBySide.textContent = "Côte à côte";
-      sideBySide.addEventListener("click", () => openComparison(groupTitle.textContent, comparable));
-      bar.append(groupButton, sideBySide);
+      bar.append(groupButton);
+
+      const downloadBatch = document.createElement("button");
+      downloadBatch.className = "history-preview";
+      downloadBatch.type = "button";
+      downloadBatch.title = "Enregistrer tous les résultats de la file dans un dossier de Téléchargements";
+      downloadBatch.textContent = "Télécharger la file";
+      downloadBatch.addEventListener("click", () => downloadHistoryBatch(batchId, downloadBatch));
+      bar.append(downloadBatch);
+
+      if (isCompareBatch(batchItems) && downloadable.length >= 2) {
+        const sideBySide = document.createElement("button");
+        sideBySide.className = "history-preview";
+        sideBySide.type = "button";
+        sideBySide.title = "Voir les versions côte à côte, image par image";
+        sideBySide.textContent = "Côte à côte";
+        sideBySide.addEventListener("click", () => openComparison(groupTitle.textContent, downloadable));
+        bar.append(sideBySide);
+      }
+
       group.append(bar, groupItems);
     } else {
       group.append(groupButton, groupItems);
@@ -410,6 +423,32 @@ function applyHistorySettings(entry) {
   updateEstimate();
   const target = getActiveItem() ? " à l'entrée active" : "";
   runState.textContent = `Réglages de « ${getDisplayName(entry)} » repris${target} : ${describeSettings(entry.fields)}.`;
+}
+
+async function downloadHistoryBatch(batchId, button) {
+  button.disabled = true;
+  button.textContent = "Enregistrement…";
+  try {
+    const { response, payload } = await apiRequest(`/api/batches/${encodeURIComponent(batchId)}/download`, {
+      method: "POST",
+      fallback: "Téléchargement de la file impossible."
+    });
+    if (!response.ok) {
+      runState.textContent = payload.error || "Téléchargement de la file impossible.";
+      button.textContent = "Télécharger la file";
+      return;
+    }
+    runState.textContent = `File enregistrée dans Téléchargements (${payload.folderName} · ${payload.count} fichier${payload.count > 1 ? "s" : ""}).`;
+    button.textContent = "Enregistrée";
+    setTimeout(() => {
+      if (button.isConnected) button.textContent = "Télécharger la file";
+    }, 2500);
+  } catch (error) {
+    runState.textContent = error.message || "Téléchargement de la file impossible.";
+    button.textContent = "Télécharger la file";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function revealHistoryJob(entry) {

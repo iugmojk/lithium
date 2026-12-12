@@ -55,6 +55,25 @@ test('Luma MP4 maps audio from the original trimmed source after frame-only proc
   assert.ok(args.includes('1:a:0?'));
 });
 
+test('Luma MP4 recovery drops changed frames only on the input supplying audio', () => {
+  const options = {
+    inputPath: 'frames.mkv',
+    videoFilter: 'fps=60,scale=640:640',
+    outputPath: 'out.mp4',
+    dropChangedAudio: true
+  };
+  const sharedInput = encoder.buildLumaMp4Args(options);
+  assert.deepEqual(sharedInput.slice(sharedInput.indexOf('-i') - 2, sharedInput.indexOf('-i') + 2),
+    ['-drop_changed:a:0', '1', '-i', 'frames.mkv']);
+
+  const separateInput = encoder.buildLumaMp4Args({
+    ...options,
+    audioInput: { args: ['-ss', '2'], path: 'source.mp4' }
+  });
+  assert.deepEqual(separateInput.slice(separateInput.indexOf('-i'), separateInput.indexOf('-map')),
+    ['-i', 'frames.mkv', '-ss', '2', '-drop_changed:a:0', '1', '-i', 'source.mp4']);
+});
+
 test('Luma MP4 output names state FPS and AI enhancement', () => {
   assert.equal(
     encoder.buildLumaMp4OutputName('C:/x/clip.mp4', { outputBaseName: 'qual.zz' }, { fps: 60, enhancement: 'anime-ai', aiModel: 'realesrgan' }),

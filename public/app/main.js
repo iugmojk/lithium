@@ -89,10 +89,12 @@ if (paletteResetButton) {
   paletteResetButton.addEventListener("click", () => applyTheme(state.activeTheme));
 }
 
+const nzxtCamPresets = new Set(["nzxt32", "nzxt60", "nzxtUnlimited"]);
 for (const button of presetButtons) {
-  button.hidden = !isMp4Preset(button.dataset.preset);
+  const preset = button.dataset.preset;
+  button.hidden = !isMp4Preset(preset) && !nzxtCamPresets.has(preset);
   button.addEventListener("click", () => {
-    applyPreset(button.dataset.preset);
+    applyPreset(preset);
   });
 }
 
